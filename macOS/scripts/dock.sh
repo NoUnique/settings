@@ -15,9 +15,21 @@
 
 set -euo pipefail
 
+# Fusion 경로: ~/Applications/Autodesk Fusion.app 은 실행기(셸 스크립트)일 뿐이고 실제 앱은
+#   ~/Library/Application Support/Autodesk/webdeploy/production/<해시>/Autodesk Fusion.app 이다.
+#   실행기를 고정하면 Fusion을 켰을 때 실제 앱 아이콘이 Dock에 하나 더 생긴다(같은 앱으로 안 묶임).
+#   그래서 지금 설치된 실제 앱(가장 최근 것)을 고정한다. 해시는 Fusion 업데이트 때 바뀌므로
+#   업데이트 뒤 Dock 아이콘이 이상하면 이 스크립트를 다시 실행한다. 실제 앱이 없으면 실행기로 대신한다.
+FUSION_APP="$HOME/Applications/Autodesk Fusion.app"
+_fusion_real=$(ls -dt "$HOME/Library/Application Support/Autodesk/webdeploy/production/"*/"Autodesk Fusion.app" 2>/dev/null | head -1 || true)
+[ -n "$_fusion_real" ] && FUSION_APP="$_fusion_real"
+
 # 순서대로. 왼쪽부터 이 순서로 놓인다. (Finder는 이 앞에 자동으로 붙는다)
+# "--" 는 그룹 구분: 그 자리에 빈 칸(spacer-tile) 하나를 넣는다.
+#   범용 | 코딩 | 코딩 외
+# 그룹에 설치된 앱이 하나도 없으면 그 그룹과 구분 칸은 건너뛴다 (빈 칸이 겹치지 않게).
 APPS=(
-  # ── 기본 앱 ──
+  # ── 범용 ──
   "/System/Applications/Apps.app"
   "/System/Applications/App Store.app"
   "/System/Applications/System Settings.app"
@@ -25,47 +37,69 @@ APPS=(
   "/System/Applications/Notes.app"
   "/System/Applications/TV.app"
   "/System/Applications/Music.app"
-  # ── 설치한 앱 ──
   "/Applications/Google Chrome.app"
+  "/Applications/Slack.app"
+  "/Applications/Notion.app"
+  "/Applications/Figma.app"
+  --
+  # ── 코딩 ──
   "/Applications/Ghostty.app"
   "/Applications/Visual Studio Code.app"
   "/Applications/Claude.app"
   "/Applications/ChatGPT.app"
-  "/Applications/Slack.app"
-  "/Applications/Notion.app"
-  "/Applications/Figma.app"
+  --
+  # ── 코딩 외 (선택 앱, Brewfile.optional) ──
+  "$FUSION_APP"
+  "/Applications/BambuStudio.app"
 )
 
-# 존재하지 않는 앱은 건너뛴다 (설치 순서에 따라 없을 수 있다)
+# 존재하지 않는 앱은 건너뛴다 (설치 순서·선택 앱 여부에 따라 없을 수 있다)
 MISSING=()
 for p in "${APPS[@]}"; do
+  [ "$p" = "--" ] && continue
   [ -d "$p" ] || MISSING+=("$p")
 done
 if [ ${#MISSING[@]} -gt 0 ]; then
-  echo "    ⚠️ 없는 앱은 건너뜀:"
+  echo "    없는 앱은 건너뜀:"
   printf '      %s\n' "${MISSING[@]}"
 fi
 
 # 공백 → %20 (그 외 특수문자는 이 목록에 없다)
 urlencode() { printf '%s' "${1// /%20}"; }
 
-defaults write com.apple.dock persistent-apps -array
-
-for p in "${APPS[@]}"; do
-  [ -d "$p" ] || continue
-  url="file://$(urlencode "$p")/"
+add_app() {
   defaults write com.apple.dock persistent-apps -array-add "
     <dict>
       <key>tile-data</key>
       <dict>
         <key>file-data</key>
         <dict>
-          <key>_CFURLString</key><string>${url}</string>
+          <key>_CFURLString</key><string>file://$(urlencode "$1")/</string>
           <key>_CFURLStringType</key><integer>15</integer>
         </dict>
       </dict>
       <key>tile-type</key><string>file-tile</string>
     </dict>"
+}
+# 빈 칸. 앱 아이콘 한 칸 너비. 더 좁게 하려면 small-spacer-tile.
+add_spacer() {
+  defaults write com.apple.dock persistent-apps -array-add \
+    '<dict><key>tile-data</key><dict/><key>tile-type</key><string>spacer-tile</string></dict>'
+}
+
+defaults write com.apple.dock persistent-apps -array
+
+placed=0        # 지금까지 놓은 앱 수
+pending_gap=0   # 다음 앱 앞에 빈 칸을 넣어야 하는지
+for p in "${APPS[@]}"; do
+  if [ "$p" = "--" ]; then
+    [ $placed -gt 0 ] && pending_gap=1
+    continue
+  fi
+  [ -d "$p" ] || continue
+  if [ $pending_gap -eq 1 ]; then add_spacer; pending_gap=0; fi
+  add_app "$p"
+  placed=$((placed + 1))
 done
 
 # 아이콘 크기. 기본 48, 범위 16~128.
@@ -102,4 +136,5 @@ sleep 3
 
 # grep 패턴 주의: `_CFURLString` 은 `_CFURLStringType` 에도 걸려 두 배로 세어진다.
 N=$(defaults read com.apple.dock persistent-apps 2>/dev/null | grep -c '_CFURLString"')
-echo "    Dock 재구성 완료 (${N}개 + Finder)"
+G=$(defaults read com.apple.dock persistent-apps 2>/dev/null | grep -c 'spacer-tile')
+echo "    Dock 재구성 완료 (앱 ${N}개 + Finder, 구분 칸 ${G}개)"

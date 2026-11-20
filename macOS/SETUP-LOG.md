@@ -1300,11 +1300,42 @@ zsh -ic  'compaudit'   # 권한 경고 없어야 함
 왼쪽부터의 순서:
 
 ```
-Finder · 앱 · App Store · 시스템 설정 · iPhone 미러링 · 메모 · TV · 음악
-       │ Google Chrome · Ghostty · VS Code · Claude
+[범용]   Finder · 앱 · App Store · 시스템 설정 · iPhone 미러링 · 메모 · TV · 음악
+         · Google Chrome · Slack · Notion · Figma
+  (빈 칸)
+[코딩]   Ghostty · VS Code · Claude · ChatGPT
+  (빈 칸)
+[코딩 외] Fusion · Bambu Studio          ← 선택 앱. 설치 안 했으면 이 그룹과 빈 칸이 통째로 빠진다
 ```
 
 앱 목록이 스크립트 상단의 배열 하나로 정리돼 있다. 순서 변경·추가는 그 배열만 고치면 된다.
+배열 안의 `--`가 그룹 구분이고, 그 자리에 빈 칸 타일을 하나 넣는다.
+
+### 그룹 사이 빈 칸 — `spacer-tile`
+
+```xml
+<dict><key>tile-data</key><dict/><key>tile-type</key><string>spacer-tile</string></dict>
+```
+
+- 앱 아이콘 한 칸 너비의 빈 자리다. 더 좁게 하려면 `small-spacer-tile`.
+- 그룹 안의 앱이 전부 설치되지 않았으면 빈 칸이 겹치거나 끝에 남는다. 그래서 스크립트는
+  "앞에 놓인 앱이 있고, 이번 그룹에 실제로 놓을 앱이 있을 때만" 빈 칸을 넣는다.
+- 손으로 빈 칸을 끌어서 Dock 밖으로 빼면 지워진다.
+
+### 함정: Fusion은 실행기 말고 실제 앱을 고정해야 한다
+
+`~/Applications/Autodesk Fusion.app`은 실제 앱을 띄우는 실행기일 뿐이다. 실제 앱은
+`~/Library/Application Support/Autodesk/webdeploy/production/<해시>/Autodesk Fusion.app`이다.
+실행기를 고정했더니 Fusion을 켤 때 실제 앱 아이콘이 Dock 끝에 **하나 더** 생겼다(서로 다른 앱으로 취급).
+→ 스크립트가 실행할 때 가장 최근의 실제 앱 경로를 찾아 고정한다. 해시는 Fusion 업데이트 때 바뀌므로
+업데이트 뒤 아이콘이 물음표가 되거나 두 개가 되면 `dock.sh`를 다시 실행한다.
+(Fusion은 첫 실행 때 그 해시 경로로 Dock에 스스로 붙는데, `dock.sh`가 목록을 통째로 다시 쓰므로 정리된다.)
+
+### Dock 끝에 가끔 생기는 배지 달린 아이콘 = Handoff
+
+"Google Chrome — iPhone에서"처럼 뜨는 아이콘은 앱이 아니라 Handoff 표시다(iPhone에서 보던 걸 Mac에서 이어 보기).
+Dock 설정과 무관하게 나타났다 사라진다. 없애려면 시스템 설정 > 일반 > AirDrop 및 Handoff >
+"이 Mac과 iCloud 기기 간 Handoff 허용" 끄기 (현재는 켜 둠).
 
 ### Finder는 설정으로 제어할 수 없다
 
@@ -2017,5 +2048,5 @@ defaults write -g com.apple.keyboard.fnState -bool true
 /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u  # 로그아웃 없이 즉시 적용
 ```
 
-- 이 맥(NoUnique-MacbookAirM1, macOS 26.7.3)에 2026-11-20 적용했다. 시스템 설정 화면에서 스위치가 켜진 것을 확인했다.
+- 적용 뒤 시스템 설정 화면에서 스위치가 켜진 것을 확인했다(macOS 26).
 - `setup.sh`가 `scripts/*.sh`를 전부 실행하므로 다음 맥에서는 자동으로 적용된다.
