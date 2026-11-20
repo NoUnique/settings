@@ -943,6 +943,17 @@ killall TextInputMenuAgent   # 다시 읽게 재시작. 완전한 반영은 재�
   macOS가 입력 소스 단축키를 길게 누르기(입력 소스 목록 띄우기)와 구분하려고 키를 뗄 때까지 기다리기 때문이다.
   → 체감 지연 = 우측 ⌘를 누르고 있는 시간. 그 사이 다음 글자를 치면 이전 입력 소스로 들어간다.
   입력 소스 표시 팝업을 꺼도 이건 그대로다. symbolichotkeys 설정으로는 누를 때 전환되게 바꿀 수 없다.
+- **2026-11-20 방식 변경 (시험 중): 우측 ⌘ → 한/A 키(Caps Lock)**
+  - hidutil로 우측 ⌘(0xE7)를 Caps Lock(0x39)으로 치환 + "한/A 키로 ABC 입력 소스 전환"(`com.apple.HIToolbox TISRomanSwitchState = 1`).
+    macOS가 한/A를 단축키가 아니라 전환 키로 직접 처리하므로 "뗄 때까지 기다림"을 피하려는 시도.
+    원래 Caps Lock 키는 Esc 그대로(치환은 연쇄되지 않는다).
+  - 치환 직후 짧게 친 입력이 씹혔다 → Caps Lock 오입력 방지 지연을 끔: `CapsLockDelayOverride = 0`.
+    hidutil 속성이라 `UserKeyMapping`과 같은 JSON에 넣어 LaunchAgent가 로그인 때 함께 적용한다.
+  - 이전 방식의 F18 단축키(id 60)는 `enabled = 0`으로 끈다(값은 남겨 둠).
+  - 남은 문제: 그래도 **가끔 전환이 안 된다**(대문자 고정이 켜진 흔적은 없음). 전환 애니메이션이 도는 동안의
+    입력이 무시되는지 의심 → 입력 소스 표시 끄기는 재부팅해야 완전히 반영되므로 재부팅 후 다시 확인한다.
+  - 우측 ⌘를 길게 누르면 대문자 고정이 켜진다(한/A 키 동작 그대로).
+  - 그래도 안 되면 다음 후보는 Karabiner-Elements의 `select_input_source`(키를 누르는 순간 전환).
 - 출처: [macos-defaults](https://macos-defaults.netlify.app/keyboard/toggle-language-indicator.html),
   [Apple 커뮤니티](https://discussions.apple.com/thread/255161577)
 
