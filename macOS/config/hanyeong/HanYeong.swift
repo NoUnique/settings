@@ -35,9 +35,27 @@ if korean == nil || roman == nil {
   exit(1)
 }
 
+// macOS 26에서 측정해 보니 TISSelectInputSource가 가끔 무시되거나, 바뀐 뒤 수십 ms~1초 사이에
+// 혼자 이전 입력 소스로 되돌아갔다(6번 중 2번꼴, 앱과 무관). Control+Space 같은 시스템 단축키에서도
+// 같은 증상이 보고돼 있다. 그래서 전환 뒤 1.5초 동안 30ms마다 확인하고 목표와 다르면 다시 고른다.
+// 그 사이 F18을 다시 누르면 목표가 바뀌고 확인 기간도 새로 시작한다.
+var wantKorean = false
+var holdUntil = Date.distantPast
+
+func isKorean() -> Bool { currentID().hasPrefix("com.apple.inputmethod.Korean") }
+
 func toggle() {
-  let target = currentID().hasPrefix("com.apple.inputmethod.Korean") ? roman! : korean!
-  TISSelectInputSource(target)
+  // 확인 기간 중이면 "지금 보이는 상태"가 아니라 "마지막으로 원한 상태"를 기준으로 뒤집는다.
+  // (되돌아간 상태에서 누르면 원하는 쪽으로 가는 대신 되돌아간 쪽을 다시 뒤집는 것을 막는다)
+  let base = Date() < holdUntil ? wantKorean : isKorean()
+  wantKorean = !base
+  holdUntil = Date().addingTimeInterval(1.5)
+  TISSelectInputSource(wantKorean ? korean! : roman!)
+}
+
+Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { _ in
+  guard Date() < holdUntil else { return }
+  if isKorean() != wantKorean { TISSelectInputSource(wantKorean ? korean! : roman!) }
 }
 
 // 권한이 없으면 시스템 권한 요청 창을 띄운다(처음 한 번).

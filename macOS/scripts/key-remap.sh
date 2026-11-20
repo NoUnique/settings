@@ -60,7 +60,7 @@ disable_old_hotkey() {
 #   소스가 바뀌었을 때만 다시 빌드한다. 다시 빌드하면 서명(ad-hoc)이 바뀌어
 #   입력 모니터링 권한을 다시 켜야 할 수 있기 때문이다.
 install_hanyeong() {
-  local stamp="$HY_APP/Contents/source.sha256"
+  local stamp="$(dirname "$HY_APP")/source.sha256"   # 번들 밖에 둔다(안에 두면 다음 재서명이 실패)
   local want; want=$(shasum -a 256 "$HY_SRC" | cut -d' ' -f1)
   if [ ! -x "$HY_BIN" ] || [ "$(cat "$stamp" 2>/dev/null)" != "$want" ]; then
     mkdir -p "$HY_APP/Contents/MacOS"

@@ -960,6 +960,15 @@ killall TextInputMenuAgent   # 다시 읽게 재시작. 완전한 반영은 재�
   - 측정 (F18 합성 이벤트, 누른 채 300ms 뒤 뗌): **누른 뒤 10~37ms에 전환**(이전: 뗀 뒤에야 전환).
     Shift를 누른 채 F18: 4/4회 13~53ms에 전환.
   - Caps Lock → Esc는 hidutil에 그대로 둔다(키보드 단계 치환이라 프로그램이 죽어도 동작).
+  - **그래도 씹힘 → 원인: macOS가 전환을 가끔 무시하거나 되돌린다.** 누름·뗌 뒤 1.3초 동안 입력 소스를 기록했더니
+    6번 중 2번꼴로 바뀐 뒤 65ms~1초 사이에 혼자 이전 소스로 돌아가거나, 처음엔 안 바뀌고 1초 뒤에 바뀌었다
+    (Claude 앱이 앞에 있을 때). 같은 증상이 macOS 26의 Control+Space에서도 보고돼 있다
+    ([Apple 개발자 포럼](https://developer.apple.com/forums/thread/841799)).
+    → HanYeong이 전환 뒤 1.5초 동안 30ms마다 확인하고 목표와 다르면 다시 고른다. 그 사이 다시 누르면
+    "보이는 상태"가 아니라 "마지막으로 원한 상태"를 뒤집는다.
+  - 빌드 버그: 빌드 기록(`source.sha256`)을 앱 번들 안에 두면 두 번째 `codesign`이 "code object is not signed
+    at all — In subcomponent: source.sha256"로 실패했다 → 번들 밖(`~/Library/Application Support/HanYeong/`)에 둔다.
+  - ⚠️ 측정할 때 가짜 키(F18)를 보내면 사용자가 치던 글의 한/영이 바뀐다. 사용자에게 알리고 손을 뗀 상태에서만 돌린다.
 - 출처: [macos-defaults](https://macos-defaults.netlify.app/keyboard/toggle-language-indicator.html),
   [Apple 커뮤니티](https://discussions.apple.com/thread/255161577)
 
@@ -2037,7 +2046,9 @@ killall ghostty && open -g -j -a Ghostty
      실행해 제거(확인 창 "Uninstall" 클릭 필요, 'streamer' 다운로드 폴더 접근 요청은 거부해도 됨).
   4. 재설치도 `Install Autodesk Fusion` 자신이 같은 이유로 막힘("권한 문제 — Fusion 파일을 컴퓨터에 쓸 수 없습니다").
   5. **해결: 사람이 앱 관리에서 `Install Autodesk Fusion`을 켬 → 설치 프로그램 `open` 재실행 → 84초 만에 완료.**
-     `claude`에는 앱 관리 권한을 주지 않았다(다른 앱을 고치거나 지울 수 있는 권한이라 설치 프로그램에만 준다).
+     이때는 `claude`에 앱 관리 권한을 주지 않았다(다른 앱을 고치거나 지울 수 있는 권한이라 설치 프로그램에만 줬다).
+     **2026-11-20 방침 변경:** 사용자가 앱 관리에서 `claude`·`Claude`를 직접 켰고 켜 둔 채 쓰기로 했다
+     (Claude 앱을 재시작해야 적용). System Events는 꺼 둔 상태 — 한/영(HanYeong)에는 필요 없다.
 - 정상 설치 후에도 `codesign --verify`는 실패한다. 남는 것은 (a) 실행 중 Fusion이 번들 안에 만드는
   셰이더 캐시 `EffectBlobs/*.ogso` "file added", (b) 배포에서 빠진 내부 테스트/템플릿 플러그인
   (`CAMAPITests10`, `SimTemplate10`) "file missing"뿐. 서명 검사로 판정하지 말고 **앱이 로그인 화면까지 뜨는지**로 판정한다.
