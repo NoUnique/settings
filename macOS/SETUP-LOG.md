@@ -949,25 +949,38 @@ killall TextInputMenuAgent   # 다시 읽게 재시작. 완전한 반영은 재�
     빠르게 칠 때 한/영 직후 대문자를 치려고 Shift를 먼저 누르는 경우에 씹혔다. 한/A 키는 단독일 때만 전환된다.
   - 되돌림: 매핑은 우측 ⌘ → F18로 복귀, `TISRomanSwitchState` 삭제, `CapsLockDelayOverride`는 스크립트에서 제거.
     (hidutil로는 이 값을 "미설정"으로 못 돌린다. 메모리 값이라 재부팅하면 기본값으로 돌아온다.)
-- **2026-11-20 해결: HanYeong — F18을 누르는 순간 직접 전환하는 작은 프로그램**
-  - 소스 [`config/hanyeong/HanYeong.swift`](config/hanyeong/HanYeong.swift). `key-remap.sh`가 빌드해서
-    `~/Library/Application Support/HanYeong/HanYeong.app`에 두고 LaunchAgent(`com.nounique.hanyeong`, KeepAlive)로 상주시킨다.
-  - 이벤트 탭(듣기 전용)으로 F18 keyDown을 받으면 `TISSelectInputSource`로 한글 ↔ ABC. 수식키는 보지 않는다.
-  - macOS 단축키(id 60)는 꺼 둔다. 켜 두면 keyUp에 macOS가 한 번 더 바꿔 원위치된다.
-  - 권한: **입력 모니터링 > HanYeong** (사람, 처음 한 번). 실행하면 "키스트로크를 받으려 합니다" 창이 뜬다.
-    "앱 백그라운드 활동 — HanYeong" 알림도 한 번 뜬다(정보성).
-  - 소스가 바뀔 때만 다시 빌드한다(다시 빌드하면 ad-hoc 서명이 바뀌어 권한을 다시 켜야 할 수 있다).
-  - 측정 (F18 합성 이벤트, 누른 채 300ms 뒤 뗌): **누른 뒤 10~37ms에 전환**(이전: 뗀 뒤에야 전환).
-    Shift를 누른 채 F18: 4/4회 13~53ms에 전환.
+- **2026-11-20 해결: NoUnique-KeyMap — F18을 누르는 순간 전환하는 작은 프로그램**
+  - 소스 [`config/nounique-keymap/NoUnique-KeyMap.swift`](config/nounique-keymap/NoUnique-KeyMap.swift). `key-remap.sh`가 빌드해서
+    `~/Library/Application Support/NoUnique-KeyMap/NoUnique-KeyMap.app`에 두고 LaunchAgent(`com.nounique.keymap`, KeepAlive)로 상주시킨다.
+  - **동작 (최종판)**
+    1. 이벤트 탭(능동)으로 실제 F18 keyDown을 받으면 그 키를 삼키고, **fn 플래그가 붙은 F18 down+up을 바로 만들어 보낸다.**
+       → macOS 단축키(id 60)가 키를 뗄 때까지 기다리지 않고 "지금" 전환한다. 만든 이벤트에는 Shift가 없으니 Shift를 누른 채여도 맞는다.
+       (단축키 수식키 값 8388608 = 0x800000 = fn. 플래그 없이 보내면 단축키와 안 맞아 아무 일도 안 일어난다 — 첫 시도에서 16번 중 15번 실패)
+    2. 전환이 끝날 때까지(입력 소스가 목표와 같아질 때까지, 최대 150ms) 뒤이어 들어온 키를 붙잡았다가 순서대로 다시 보낸다.
+       다시 보낸 키가 탭을 다시 지날 때까지 새 키도 붙잡아 순서를 지킨다(안 그러면 `kKkkk`처럼 뒤섞였다). 0.3초 안에 안 돌아오면 풀어 준다.
+    3. 실제 F18 keyUp과 키 반복은 삼킨다(한 번 누름 = 한 번 전환).
+  - macOS 단축키(id 60) = F18, **켜 둔다**(프로그램이 이걸 눌러서 전환한다). 프로그램이 꺼져 있으면 예전 방식(뗄 때 전환)으로 동작한다.
+  - 권한: **입력 모니터링 + 손쉬운 사용 > NoUnique-KeyMap** (사람). 키를 삼키고 다시 보내야 해서 둘 다 필요하다.
+    "앱 백그라운드 활동 — NoUnique-KeyMap" 알림도 한 번 뜬다(정보성).
   - Caps Lock → Esc는 hidutil에 그대로 둔다(키보드 단계 치환이라 프로그램이 죽어도 동작).
-  - **그래도 씹힘 → 원인: macOS가 전환을 가끔 무시하거나 되돌린다.** 누름·뗌 뒤 1.3초 동안 입력 소스를 기록했더니
-    6번 중 2번꼴로 바뀐 뒤 65ms~1초 사이에 혼자 이전 소스로 돌아가거나, 처음엔 안 바뀌고 1초 뒤에 바뀌었다
-    (Claude 앱이 앞에 있을 때). 같은 증상이 macOS 26의 Control+Space에서도 보고돼 있다
-    ([Apple 개발자 포럼](https://developer.apple.com/forums/thread/841799)).
-    → HanYeong이 전환 뒤 1.5초 동안 30ms마다 확인하고 목표와 다르면 다시 고른다. 그 사이 다시 누르면
-    "보이는 상태"가 아니라 "마지막으로 원한 상태"를 뒤집는다.
+  - **원인 측정 (2026-11-20).** 테스트용 창을 띄우고 키를 보내면서, 글자마다 그 앱이 실제로 쓴 입력 소스를 기록했다.
+    - (a) 전환 신호 뒤 앱의 입력 소스가 바뀌기까지 15~20ms 걸린다. 그 사이 친 글자는 이전 언어로 찍힌다 → 2번(붙잡기)으로 해결.
+    - (b) 백그라운드 프로그램이 `TISSelectInputSource`로 직접 바꾸면 메뉴 막대와 앱의 입력 소스는 "한"인데 **한글 입력기가 앱에 붙지 않아
+      영문이 그대로 찍히는 경우**가 한글 전환 8번 중 2~5번 나왔다(Shift와 무관). macOS 단축키 경로로 바꾸면 한 번도 없었다 → 1번(단축키를 대신 누름)으로 해결.
+    - (c) 처음 판(직접 전환 + 1.5초 동안 목표와 다르면 다시 고르기)의 "다시 고르기"가 오히려 다른 전환을 되돌려 번갈아 실패를 만들었다 → 없앰.
+      앞서 "macOS가 전환을 가끔 되돌린다"고 본 것은 이 재선택과 (b)가 겹쳐 보인 것이었다.
+  - **검증: 실패 0/64.** 줄마다 (Shift)+F18 → 0~30ms 뒤 글자 5개를 치고, 찍힌 글자·앱 입력 소스·이전 줄과의 전환 여부를 비교했다.
+    Shift 번갈아 16, Shift 없이 16, 항상 Shift 16, 더 빠르게 16 — 모두 성공. (예전 방식은 같은 테스트에서 8~16/16 실패)
+  - **⚠️ 다시 빌드하면 권한을 다시 받아야 한다.** ad-hoc 서명이라 빌드마다 서명값(cdhash)이 바뀌는데, macOS는 권한을 이름 + 그때 서명값으로 기억한다.
+    - 설정 화면은 이름만 보고 "켜짐"으로 보여 주지만 새 빌드는 거부된다. 항목이 이미 있어서 권한 요청 창도 안 뜬다.
+    - 이때 탭은 만들어지지만 **수식키만 받고 일반 키는 빠진 채**(마스크 0x1000, 정상은 0x1c00)라 아무 일도 안 하고, 한/영은 예전 방식으로만 바뀐다.
+    - 해결: 두 항목을 지우고 다시 켠다. 이 앱 항목만 지우는 명령:
+      `tccutil reset ListenEvent com.nounique.keymap; tccutil reset Accessibility com.nounique.keymap`
+    - **권한을 켠 뒤 프로그램을 다시 띄워야 한다.** 실행 중인 프로세스는 권한이 바뀐 것을 알아채지 못한다:
+      `launchctl kickstart -k gui/$(id -u)/com.nounique.keymap`
+    - 소스가 바뀔 때만 다시 빌드한다(`source.sha256` 비교).
   - 빌드 버그: 빌드 기록(`source.sha256`)을 앱 번들 안에 두면 두 번째 `codesign`이 "code object is not signed
-    at all — In subcomponent: source.sha256"로 실패했다 → 번들 밖(`~/Library/Application Support/HanYeong/`)에 둔다.
+    at all — In subcomponent: source.sha256"로 실패했다 → 번들 밖(`~/Library/Application Support/NoUnique-KeyMap/`)에 둔다.
   - ⚠️ 측정할 때 가짜 키(F18)를 보내면 사용자가 치던 글의 한/영이 바뀐다. 사용자에게 알리고 손을 뗀 상태에서만 돌린다.
 - 출처: [macos-defaults](https://macos-defaults.netlify.app/keyboard/toggle-language-indicator.html),
   [Apple 커뮤니티](https://discussions.apple.com/thread/255161577)
@@ -2048,7 +2061,7 @@ killall ghostty && open -g -j -a Ghostty
   5. **해결: 사람이 앱 관리에서 `Install Autodesk Fusion`을 켬 → 설치 프로그램 `open` 재실행 → 84초 만에 완료.**
      이때는 `claude`에 앱 관리 권한을 주지 않았다(다른 앱을 고치거나 지울 수 있는 권한이라 설치 프로그램에만 줬다).
      **2026-11-20 방침 변경:** 사용자가 앱 관리에서 `claude`·`Claude`를 직접 켰고 켜 둔 채 쓰기로 했다
-     (Claude 앱을 재시작해야 적용). System Events는 꺼 둔 상태 — 한/영(HanYeong)에는 필요 없다.
+     (Claude 앱을 재시작해야 적용). System Events는 꺼 둔 상태 — 한/영(NoUnique-KeyMap)에는 필요 없다.
 - 정상 설치 후에도 `codesign --verify`는 실패한다. 남는 것은 (a) 실행 중 Fusion이 번들 안에 만드는
   셰이더 캐시 `EffectBlobs/*.ogso` "file added", (b) 배포에서 빠진 내부 테스트/템플릿 플러그인
   (`CAMAPITests10`, `SimTemplate10`) "file missing"뿐. 서명 검사로 판정하지 말고 **앱이 로그인 화면까지 뜨는지**로 판정한다.
