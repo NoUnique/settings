@@ -1305,9 +1305,9 @@ zsh -ic  'compaudit'   # 권한 경고 없어야 함
 왼쪽부터의 순서:
 
 ```
-[범용]   Finder · 앱 · App Store · 시스템 설정 · iPhone 미러링 · 메모 · TV · 음악
+[범용]   Finder · 앱 · App Store · 시스템 설정 · iPhone 미러링 · 메모 · TV · 음악 · Google Chrome
   (빈 칸)
-[코딩]   Google Chrome · Ghostty · VS Code · Claude · ChatGPT · Slack · Notion · Figma
+[코딩]   Ghostty · VS Code · Claude · ChatGPT · Slack · Notion · Figma
   (빈 칸)
 [코딩 외] Fusion · Bambu Studio          ← 선택 앱. 설치 안 했으면 이 그룹과 빈 칸이 통째로 빠진다
 ```
