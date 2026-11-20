@@ -1987,3 +1987,22 @@ killall ghostty && open -g -j -a Ghostty
   - Fusion은 Cmd+Q(System Events keystroke)를 무시했다. `kill -TERM`으로 끄면 "Fusion 오류 보고서" 창이 뜬다 →
     보고서는 이메일이 들어가므로 보내지 않고 "닫기". 다음엔 사람에게 Fusion 메뉴 > 종료를 부탁하는 편이 깔끔하다.
 
+
+---
+
+## 28. F1~F12를 표준 기능 키로 ✅
+
+**실행: [`scripts/function-keys.sh`](scripts/function-keys.sh)**
+
+GUI 경로: 시스템 설정 > 키보드 > 키보드 단축키… > 기능 키 > "F1, F2 등의 키를 표준 기능 키로 사용"
+
+증상: fn을 누르지 않아도 F키가 화면 밝기·볼륨 같은 특수 기능으로 동작한다(macOS 기본값).
+원하는 동작: fn 없이 누르면 F1~F12, fn과 함께 누르면 특수 기능.
+
+```bash
+defaults write -g com.apple.keyboard.fnState -bool true
+/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u  # 로그아웃 없이 즉시 적용
+```
+
+- 이 맥(NoUnique-MacbookAirM1, macOS 26.7.3)에 2026-11-20 적용했다. 시스템 설정 화면에서 스위치가 켜진 것을 확인했다.
+- `setup.sh`가 `scripts/*.sh`를 전부 실행하므로 다음 맥에서는 자동으로 적용된다.
