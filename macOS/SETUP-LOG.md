@@ -943,17 +943,23 @@ killall TextInputMenuAgent   # 다시 읽게 재시작. 완전한 반영은 재�
   macOS가 입력 소스 단축키를 길게 누르기(입력 소스 목록 띄우기)와 구분하려고 키를 뗄 때까지 기다리기 때문이다.
   → 체감 지연 = 우측 ⌘를 누르고 있는 시간. 그 사이 다음 글자를 치면 이전 입력 소스로 들어간다.
   입력 소스 표시 팝업을 꺼도 이건 그대로다. symbolichotkeys 설정으로는 누를 때 전환되게 바꿀 수 없다.
-- **2026-11-20 방식 변경 (시험 중): 우측 ⌘ → 한/A 키(Caps Lock)**
-  - hidutil로 우측 ⌘(0xE7)를 Caps Lock(0x39)으로 치환 + "한/A 키로 ABC 입력 소스 전환"(`com.apple.HIToolbox TISRomanSwitchState = 1`).
-    macOS가 한/A를 단축키가 아니라 전환 키로 직접 처리하므로 "뗄 때까지 기다림"을 피하려는 시도.
-    원래 Caps Lock 키는 Esc 그대로(치환은 연쇄되지 않는다).
-  - 치환 직후 짧게 친 입력이 씹혔다 → Caps Lock 오입력 방지 지연을 끔: `CapsLockDelayOverride = 0`.
-    hidutil 속성이라 `UserKeyMapping`과 같은 JSON에 넣어 LaunchAgent가 로그인 때 함께 적용한다.
-  - 이전 방식의 F18 단축키(id 60)는 `enabled = 0`으로 끈다(값은 남겨 둠).
-  - 남은 문제: 그래도 **가끔 전환이 안 된다**(대문자 고정이 켜진 흔적은 없음). 전환 애니메이션이 도는 동안의
-    입력이 무시되는지 의심 → 입력 소스 표시 끄기는 재부팅해야 완전히 반영되므로 재부팅 후 다시 확인한다.
-  - 우측 ⌘를 길게 누르면 대문자 고정이 켜진다(한/A 키 동작 그대로).
-  - 그래도 안 되면 다음 후보는 Karabiner-Elements의 `select_input_source`(키를 누르는 순간 전환).
+- **2026-11-20 시도: 우측 ⌘ → 한/A 키(Caps Lock) — 폐기**
+  - hidutil로 우측 ⌘ → Caps Lock + "한/A 키로 ABC 입력 소스 전환". 단축키를 안 거치니 빠를 거라 봤다.
+  - 짧게 치면 씹힘 → `CapsLockDelayOverride=0`으로 줄였지만, **Shift를 누른 채 누르면 전환이 안 된다.**
+    빠르게 칠 때 한/영 직후 대문자를 치려고 Shift를 먼저 누르는 경우에 씹혔다. 한/A 키는 단독일 때만 전환된다.
+  - 되돌림: 매핑은 우측 ⌘ → F18로 복귀, `TISRomanSwitchState` 삭제, `CapsLockDelayOverride`는 스크립트에서 제거.
+    (hidutil로는 이 값을 "미설정"으로 못 돌린다. 메모리 값이라 재부팅하면 기본값으로 돌아온다.)
+- **2026-11-20 해결: HanYeong — F18을 누르는 순간 직접 전환하는 작은 프로그램**
+  - 소스 [`config/hanyeong/HanYeong.swift`](config/hanyeong/HanYeong.swift). `key-remap.sh`가 빌드해서
+    `~/Library/Application Support/HanYeong/HanYeong.app`에 두고 LaunchAgent(`com.nounique.hanyeong`, KeepAlive)로 상주시킨다.
+  - 이벤트 탭(듣기 전용)으로 F18 keyDown을 받으면 `TISSelectInputSource`로 한글 ↔ ABC. 수식키는 보지 않는다.
+  - macOS 단축키(id 60)는 꺼 둔다. 켜 두면 keyUp에 macOS가 한 번 더 바꿔 원위치된다.
+  - 권한: **입력 모니터링 > HanYeong** (사람, 처음 한 번). 실행하면 "키스트로크를 받으려 합니다" 창이 뜬다.
+    "앱 백그라운드 활동 — HanYeong" 알림도 한 번 뜬다(정보성).
+  - 소스가 바뀔 때만 다시 빌드한다(다시 빌드하면 ad-hoc 서명이 바뀌어 권한을 다시 켜야 할 수 있다).
+  - 측정 (F18 합성 이벤트, 누른 채 300ms 뒤 뗌): **누른 뒤 10~37ms에 전환**(이전: 뗀 뒤에야 전환).
+    Shift를 누른 채 F18: 4/4회 13~53ms에 전환.
+  - Caps Lock → Esc는 hidutil에 그대로 둔다(키보드 단계 치환이라 프로그램이 죽어도 동작).
 - 출처: [macos-defaults](https://macos-defaults.netlify.app/keyboard/toggle-language-indicator.html),
   [Apple 커뮤니티](https://discussions.apple.com/thread/255161577)
 
