@@ -938,6 +938,11 @@ killall TextInputMenuAgent   # 다시 읽게 재시작. 완전한 반영은 재�
 
 - 메뉴 막대의 입력 메뉴 아이콘(A / 한)은 그대로 남는다.
 - 되돌리기: `defaults delete kCFPreferencesAnyApplication TSMLanguageIndicatorEnabled`
+- **측정: 한/영 전환은 키를 "뗄 때" 일어난다.** F18(우측 ⌘) 키 이벤트를 합성해 입력 소스 ID가 바뀌는 시점을 쟀다.
+  누르고 바로 떼면 21~33ms. 누른 채 300ms 뒤에 떼면 떼는 순간(+13~21ms)에야 바뀐다.
+  macOS가 입력 소스 단축키를 길게 누르기(입력 소스 목록 띄우기)와 구분하려고 키를 뗄 때까지 기다리기 때문이다.
+  → 체감 지연 = 우측 ⌘를 누르고 있는 시간. 그 사이 다음 글자를 치면 이전 입력 소스로 들어간다.
+  입력 소스 표시 팝업을 꺼도 이건 그대로다. symbolichotkeys 설정으로는 누를 때 전환되게 바꿀 수 없다.
 - 출처: [macos-defaults](https://macos-defaults.netlify.app/keyboard/toggle-language-indicator.html),
   [Apple 커뮤니티](https://discussions.apple.com/thread/255161577)
 
@@ -1301,15 +1306,16 @@ zsh -ic  'compaudit'   # 권한 경고 없어야 함
 
 ```
 [범용]   Finder · 앱 · App Store · 시스템 설정 · iPhone 미러링 · 메모 · TV · 음악
-         · Google Chrome · Slack · Notion · Figma
   (빈 칸)
-[코딩]   Ghostty · VS Code · Claude · ChatGPT
+[코딩]   Google Chrome · Ghostty · VS Code · Claude · ChatGPT · Slack · Notion · Figma
   (빈 칸)
 [코딩 외] Fusion · Bambu Studio          ← 선택 앱. 설치 안 했으면 이 그룹과 빈 칸이 통째로 빠진다
 ```
 
 앱 목록이 스크립트 상단의 배열 하나로 정리돼 있다. 순서 변경·추가는 그 배열만 고치면 된다.
 배열 안의 `--`가 그룹 구분이고, 그 자리에 빈 칸 타일을 하나 넣는다.
+**순서와 분류는 사용자가 정한다.** 구분 칸을 넣을 때 앱을 다른 그룹으로 옮기지 말 것
+(Figma·Slack·Notion도 개발용 앱이다 — 한 번 임의로 "범용"으로 옮겼다가 되돌렸다).
 
 ### 그룹 사이 빈 칸 — `spacer-tile`
 

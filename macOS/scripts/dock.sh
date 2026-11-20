@@ -29,7 +29,7 @@ _fusion_real=$(ls -dt "$HOME/Library/Application Support/Autodesk/webdeploy/prod
 #   범용 | 코딩 | 코딩 외
 # 그룹에 설치된 앱이 하나도 없으면 그 그룹과 구분 칸은 건너뛴다 (빈 칸이 겹치지 않게).
 APPS=(
-  # ── 범용 ──
+  # ── 범용 (기본 앱) ──
   "/System/Applications/Apps.app"
   "/System/Applications/App Store.app"
   "/System/Applications/System Settings.app"
@@ -37,16 +37,16 @@ APPS=(
   "/System/Applications/Notes.app"
   "/System/Applications/TV.app"
   "/System/Applications/Music.app"
-  "/Applications/Google Chrome.app"
-  "/Applications/Slack.app"
-  "/Applications/Notion.app"
-  "/Applications/Figma.app"
   --
-  # ── 코딩 ──
+  # ── 코딩 (설치한 앱, 사용자가 정한 순서 그대로) ──
+  "/Applications/Google Chrome.app"
   "/Applications/Ghostty.app"
   "/Applications/Visual Studio Code.app"
   "/Applications/Claude.app"
   "/Applications/ChatGPT.app"
+  "/Applications/Slack.app"
+  "/Applications/Notion.app"
+  "/Applications/Figma.app"
   --
   # ── 코딩 외 (선택 앱, Brewfile.optional) ──
   "$FUSION_APP"
