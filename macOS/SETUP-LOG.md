@@ -926,6 +926,25 @@ pkill -9 -x KIM_Extension    # 새 값을 읽게 재시작. 한/영을 누르면
 - 전역(`-g`)으로 끄는 방법도 있지만 모든 앱이 안 자서 배터리를 더 먹는다.
 - 효과는 사용자 체감 보고 수준이고 측정으로 검증된 건 아니다.
 
+### 추가: 한/영 전환할 때 커서 옆에 뜨는 입력 소스 표시 끄기 ✅
+
+App Nap을 끈 뒤에도 한/영 전환이 조금 굼뜨다고 느껴서 추가로 껐다 (2026-11-29).
+macOS 14(Sonoma)부터 전환할 때마다 커서 옆에 입력 소스 표시가 애니메이션으로 뜬다.
+
+```bash
+defaults write kCFPreferencesAnyApplication TSMLanguageIndicatorEnabled -bool false
+killall TextInputMenuAgent   # 다시 읽게 재시작. 완전한 반영은 재부팅 후
+```
+
+- 메뉴 막대의 입력 메뉴 아이콘(A / 한)은 그대로 남는다.
+- 되돌리기: `defaults delete kCFPreferencesAnyApplication TSMLanguageIndicatorEnabled`
+- 참고 측정: 키를 누르고 시스템 입력 소스가 바뀌기까지는 20~70ms였다. "이전 입력 소스 선택"과
+  "다음 소스 선택" 단축키 사이에 차이는 없었다. 체감 지연은 시스템 전환 뒤, 화면 표시나 앱 쪽 반영에서
+  생기는 것으로 보인다. 측정 당시 VS Code에서 에이전트 채팅 7개가 돌며 렌더러 CPU 75%였다. 바쁜 앱에서는
+  전환이 늦게 반영될 수 있다.
+- 출처: [macos-defaults](https://macos-defaults.netlify.app/keyboard/toggle-language-indicator.html),
+  [Apple 커뮤니티](https://discussions.apple.com/thread/255161577)
+
 ---
 
 ## 13. 메뉴 막대 — 배터리 백분율 표시 ✅

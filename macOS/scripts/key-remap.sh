@@ -57,11 +57,21 @@ set_ime_nosleep() {
   pkill -9 -x KIM_Extension 2>/dev/null || true
 }
 
+# 입력 소스 표시(커서 옆 팝업) 끄기
+#   macOS 14(Sonoma)부터 한/영을 바꿀 때마다 커서 옆에 입력 소스 표시가 애니메이션으로 뜬다.
+#   한/영 전환이 굼뜨게 느껴지는 원인 중 하나라 끈다. 메뉴 막대의 입력 메뉴 아이콘은 그대로 남는다.
+#   완전한 반영은 재부팅 후. 되돌리려면: defaults delete kCFPreferencesAnyApplication TSMLanguageIndicatorEnabled
+set_indicator_off() {
+  defaults write kCFPreferencesAnyApplication TSMLanguageIndicatorEnabled -bool false
+  killall TextInputMenuAgent 2>/dev/null || true
+}
+
 case "${1:-on}" in
   on)
     hidutil property --set "$MAPPING" >/dev/null
     set_hotkey
     set_ime_nosleep
+    set_indicator_off
 
     mkdir -p "$HOME/Library/LaunchAgents"
     cat > "$PLIST" <<EOF
@@ -105,6 +115,7 @@ echo -n "    이전 입력 소스 단축키: "
 defaults read com.apple.symbolichotkeys AppleSymbolicHotKeys 2>/dev/null \
   | awk '/^    60 =/,/^    };/' | grep -A4 parameters | tr -d '\n ,()' | sed 's/parameters//' || echo "(미설정)"
 echo
+echo "    입력 소스 표시(커서 옆 팝업): $(defaults read kCFPreferencesAnyApplication TSMLanguageIndicatorEnabled 2>/dev/null || echo 미설정) (0 = 끔)"
 echo "    한글 입력기 App Nap: $(defaults read com.apple.inputmethod.Korean NSAppSleepDisabled 2>/dev/null || echo 미설정) (1 = 끔)"
 launchctl print "gui/$(id -u)/${LABEL}" >/dev/null 2>&1 \
   && echo "    LaunchAgent: 등록됨" || echo "    LaunchAgent: 없음"
