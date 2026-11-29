@@ -29,7 +29,7 @@ _fusion_real=$(ls -dt "$HOME/Library/Application Support/Autodesk/webdeploy/prod
 #   범용 | 코딩 | 코딩 외
 # 그룹에 설치된 앱이 하나도 없으면 그 그룹과 구분 칸은 건너뛴다 (빈 칸이 겹치지 않게).
 APPS=(
-  # ── 범용 (기본 앱 + Chrome) ──
+  # ── 범용 (기본 앱 + 카카오톡 + Chrome) ──
   "/System/Applications/Apps.app"
   "/System/Applications/App Store.app"
   "/System/Applications/System Settings.app"
@@ -37,6 +37,7 @@ APPS=(
   "/System/Applications/Notes.app"
   "/System/Applications/TV.app"
   "/System/Applications/Music.app"
+  "/Applications/KakaoTalk.app"
   "/Applications/Google Chrome.app"
   --
   # ── 코딩 (설치한 앱, 사용자가 정한 순서 그대로) ──
@@ -101,6 +102,10 @@ for p in "${APPS[@]}"; do
   add_app "$p"
   placed=$((placed + 1))
 done
+
+# 고정 앱 끝에도 빈 칸 하나. show-recents를 끄면 고정하지 않은 채 켜져 있는 앱(미리보기,
+# 퀵타임 등)이 구분선 없이 고정 앱 바로 뒤에 붙는다. 이 빈 칸으로 둘을 띄워 놓는다.
+[ $placed -gt 0 ] && add_spacer
 
 # 아이콘 크기. 기본 48, 범위 16~128.
 #
