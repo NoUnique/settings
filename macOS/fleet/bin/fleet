@@ -556,8 +556,91 @@ def spawn_helper(team_id, target, *cmd):
                      stderr=open(LOG_FILE, "a"), start_new_session=True, env=env)
 
 
-def try_deliver(c, team, name):
-    """대상이 입력 가능(idle/done)할 때만 큐를 비운다. 바쁘면 배달 도우미를 띄운다."""
+ANSI_RE = re.compile(r"\x1b\[([0-9;:]*)([A-Za-z])")
+
+
+def _screen_lines(raw):
+    """ANSI 화면을 줄마다 (전체 글자, 흐린 글자를 뺀 글자)로.
+    흐린 글자 = 입력창 안내 문구(placeholder). Claude Code는 dim(SGR 2), OpenCode는 회색 글자색으로 그린다."""
+    out = []
+    for line in raw.split("\n"):
+        plain, solid, pos = [], [], 0
+        dim, fg = False, None
+        for m in ANSI_RE.finditer(line + "\x1b[m"):
+            seg = line[pos:m.start()]
+            plain.append(seg)
+            muted = dim or (fg is not None and fg[0] == fg[1] == fg[2] and 60 <= fg[0] <= 200)
+            if not muted:
+                solid.append(seg)
+            pos = m.end()
+            if m.group(2) != "m":
+                continue
+            ps = re.split(r"[;:]", m.group(1))
+            i = 0
+            while i < len(ps):
+                v = ps[i]
+                if v in ("", "0"):
+                    dim, fg = False, None
+                elif v == "22":
+                    dim = False
+                elif v == "2":
+                    dim = True
+                elif v == "39":
+                    fg = None
+                elif v in ("38", "48", "58") and i + 1 < len(ps):
+                    if ps[i + 1] == "2" and i + 4 < len(ps):
+                        if v == "38":
+                            try:
+                                fg = (int(ps[i + 2]), int(ps[i + 3]), int(ps[i + 4]))
+                            except ValueError:
+                                fg = None
+                        i += 4
+                    else:
+                        if v == "38":
+                            fg = None
+                        i += 2
+                i += 1
+        out.append(("".join(plain).rstrip("\r"), "".join(solid).rstrip("\r")))
+    return out
+
+
+def input_draft(a):
+    """받는 쪽 입력창에 사람이 쓰던 글. 비었으면 "", 입력창 모양을 못 알아보면 None.
+
+    herdr agent prompt는 입력창에 글을 붙여넣고 Enter를 친다. 사람이 쓰던 글이 있으면
+    섞여서 중간에 보내지므로, 배달 전에 화면에서 입력창을 찾아 비었는지 본다."""
+    raw = herdr("agent", "read", a["hname"], "--source", "visible", "--ansi", check=False, timeout=10)
+    if not isinstance(raw, str) or not raw:
+        return None
+    lines = _screen_lines(raw)
+    if a["kind"] == "opencode":
+        # ┃ 로 시작하는 줄들이 입력창, 마지막 ┃ 줄은 에이전트·모델 표시, 그 아래 ╹▀▀▀ 가 아래 테두리
+        b = max((i for i, (p, _) in enumerate(lines) if "╹" in p and "▀" in p), default=None)
+        if b is None:
+            return None
+        t = b
+        while t > 0 and lines[t - 1][0].lstrip().startswith("┃"):
+            t -= 1
+        box = lines[t:b - 1]
+        if b - t < 2:
+            return None
+        text = " ".join(s.replace("┃", "", 1).strip() for _, s in box)
+    elif a["kind"] == "claude":
+        # ──── 두 줄 사이가 입력창. 첫 줄은 ❯ 로 시작, 빈 입력창은 흐린 안내 문구만 있다
+        rules = [i for i, (p, _) in enumerate(lines) if p.strip() and set(p.strip()) <= set("─╌━ ")]
+        rules = [i for i in rules if len(lines[i][0].strip()) >= 10]
+        if len(rules) < 2:
+            return None
+        r1, r2 = rules[-2], rules[-1]
+        text = " ".join(s.strip() for _, s in lines[r1 + 1:r2])
+        text = re.sub(r"^[❯>]\s*", "", text.strip())
+    else:
+        return None
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def try_deliver(c, team, name, spawn=True):
+    """대상이 입력 가능(idle/done)하고 입력창이 비었을 때만 큐를 비운다. 아니면 배달 도우미를 띄운다."""
     a = get_agent(c, team["id"], name)
     if a["status"] not in ("running", "draining"):
         return "held"  # 꺼진 에이전트: 재개되면 배달
@@ -573,6 +656,14 @@ def try_deliver(c, team, name):
                              (team["id"], name)).fetchall()
             if not msgs:
                 return "empty"
+            draft = input_draft(a)
+            if draft:
+                if spawn:
+                    event(c, team["id"], "msg.wait_input", f"{name}: 입력창에 쓰던 글이 있어 비워질 때까지 대기")
+                    spawn_helper(team["id"], name, "_deliver", team["id"], name)
+                return "draft"
+            if draft is None:
+                log(f"{name}: 입력창 모양을 못 알아봄, 확인 없이 배달")
             text = "\n\n".join(render(m) for m in msgs)
             herdr("agent", "prompt", a["hname"], text, timeout=60)
             ids = [m["id"] for m in msgs]
@@ -582,7 +673,8 @@ def try_deliver(c, team, name):
             return "delivered"
     if st is None:
         return "held"
-    spawn_helper(team["id"], name, "_deliver", team["id"], name)
+    if spawn:
+        spawn_helper(team["id"], name, "_deliver", team["id"], name)
     return "queued"
 
 
@@ -605,14 +697,14 @@ def cmd_deliver(args):
                 return
             herdr("agent", "wait", a["hname"], "--until", "idle", "--until", "done", "--timeout", "60000",
                   check=False, timeout=75)
-            r = try_deliver(c, team, args.name)
+            r = try_deliver(c, team, args.name, spawn=False)
             if r in ("delivered", "empty", "held"):
                 if r == "delivered" and c.execute(
                         "SELECT 1 FROM messages WHERE team_id=? AND recipient=? AND status='queued'",
                         (team["id"], args.name)).fetchone():
                     continue
                 return
-            time.sleep(1)
+            time.sleep(2 if r == "draft" else 1)  # draft: 사람이 입력창에 쓰는 중
             team = c.execute("SELECT * FROM teams WHERE id=?", (args.team_id,)).fetchone()
         event(c, args.team_id, "msg.timeout", f"{args.name}: 배달 대기 시간 초과, 큐에 남김")
 
