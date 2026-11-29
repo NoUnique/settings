@@ -10,7 +10,7 @@
 #      - 대상이 없으면 링크를 만든다
 #      - 대상이 같은 내용이면 링크로 바꾼다 (원본은 백업)
 #      - 대상이 다른 내용이면 덮어쓰지 않고 건너뛴다 (직접 비교 후 처리)
-#   3) ~/.config/opencode/cli.json에 session 설정(thinking·verbosity·tps)만 병합
+#   3) ~/.config/opencode/cli.json에 session 설정(thinking·verbosity·tps)과 단축키(Ctrl+X v·h)만 병합
 #   4) herdr 연동 설치 (OpenCode 플러그인, Claude SessionStart 훅)
 #   5) ~/.local/bin을 PATH에 추가 (~/.zprofile)
 # 실행 중인 것은 건드리지 않는다. 사용법: ~/.config/fleet/README.md
@@ -64,10 +64,14 @@ mkdir -p "$HOME/.local/share/fleet/teams"
 import json, sys, os
 src, dst = sys.argv[1], sys.argv[2]
 cur = json.load(open(dst)) if os.path.exists(dst) else {}
-cur.setdefault("session", {}).update(json.load(open(src))["session"])
+new = json.load(open(src))
+cur.setdefault("session", {}).update(new["session"])
+kb = cur.setdefault("keybinds", {})
+for k, v in new.get("keybinds", {}).items():
+    kb.setdefault(k, v)   # 이미 직접 정한 키는 그대로 둔다
 json.dump(cur, open(dst, "w"), indent=2); open(dst, "a").write("\n")
 PY
-say "merge ~/.config/opencode/cli.json (session)"
+say "merge ~/.config/opencode/cli.json (session, keybinds)"
 
 # --- 4) herdr 연동 ---
 mkdir -p "$HOME/.claude"

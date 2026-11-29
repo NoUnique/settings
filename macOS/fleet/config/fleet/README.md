@@ -157,6 +157,7 @@ OpenCode **v2 형식**이다. opencode.ai/docs에 있는 v1 형식(`provider`/`n
 | `~/.config/opencode/agents/fleet-{supervisor,worker}.md` | OpenCode 에이전트(권한만 있고 모델 없음) |
 | `~/.config/opencode/skills/fleet/SKILL.md` | 에이전트용 fleet 명령 레퍼런스 |
 | `~/.config/opencode/{plugins/herdr-agent-state.js, herdr-tui-session.js, herdr-opencode/, tui.jsonc, cli.json}` | herdr OpenCode 연동(herdr가 설치) |
+| `~/.config/opencode/cli.json`의 `session`, `keybinds` | OpenCode 화면 설정(thinking·verbosity·tps)과 단축키: `Ctrl+X` `v` = 표시 상세도 순환(low→medium→high), `Ctrl+X` `h` = thinking 표시 켜기/끄기 |
 | `~/.claude/hooks/herdr-agent-state.sh` + `~/.claude/settings.json`의 SessionStart 훅 | herdr Claude 연동 |
 | `~/.config/herdr/config.toml` | herdr 설정(외부 확인 끔, 자체 복원 끔, 알림 켬) |
 | `~/.zprofile` | `~/.local/bin`을 PATH에 추가 |

@@ -3,5 +3,9 @@
     "thinking": "show",
     "tps": true,
     "verbosity": "medium"
+  },
+  "keybinds": {
+    "session.verbosity.cycle": "<leader>v",
+    "session.toggle.thinking": "<leader>h"
   }
 }
