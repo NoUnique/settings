@@ -1,0 +1,38 @@
+{
+  "supervisor": {
+    "harness": "opencode",
+    "model": "vllm-uncensored/deepseek-v4.1-flash-ezo-uncensored"
+  },
+  "workers": {
+    "harness": "opencode",
+    "model": "vllm-deepseek/deepseek-v4.1-flash",
+    "defaultCount": 6,
+    "maxCount": 8,
+    "defaultRoles": [
+      "implementation",
+      "implementation",
+      "testing",
+      "review"
+    ]
+  },
+  "advisor": {
+    "enabled": true,
+    "harness": "claude",
+    "model": "fable",
+    "maxConsultationsPerTask": 5,
+    "maxDiscussionRounds": 3,
+    "replyTimeoutSec": 900
+  },
+  "orchestration": {
+    "reuseExistingAgents": true,
+    "allowWorkerCommunication": true,
+    "messageDeliveryTimeoutSec": 3600,
+    "maxTaskAttempts": 3
+  },
+  "recovery": {
+    "restoreSessions": true,
+    "restoreTeamState": true,
+    "resumeInterruptedTasks": false,
+    "preventDuplicateAgents": true
+  }
+}

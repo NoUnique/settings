@@ -1,0 +1,83 @@
+// OpenCode 전역 설정 — fleet(Supervisor/Worker) 및 일반 opencode 사용 공통
+// 형식: OpenCode v2 네이티브 (2.4.1에서 검증). v1 문서(opencode.ai/docs)의 provider/npm/options 형식과 다르다.
+// 엔드포인트·모델 값은 VS Code chatLanguageModels.json(LocalDeepSeek, UncensoredDeepSeek)에서 가져왔다.
+// 모델을 추가하려면 providers 아래에 항목을 넣고, policies에 allow 한 줄을 추가한다.
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  "providers": {
+    // 기본 Worker 모델
+    "vllm-deepseek": {
+      "name": "vLLM DeepSeek V4.1 Flash",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "http://AL03240578.local:18082/v1" },
+      "models": {
+        "deepseek-v4.1-flash": {
+          "name": "DeepSeek-v4.1-Flash-1017",
+          "capabilities": {
+            "tools": true,
+            "input": ["text", "image"],
+            "output": ["text"],
+            "reasoning": { "supported": true, "effort": ["low", "high", "xhigh", "max"] }
+          },
+          "limit": { "context": 1048576, "output": 262144 },
+          "compatibility": { "reasoningField": "reasoning" },
+          "settings": { "reasoningEffort": "max" }
+        }
+      }
+    },
+    // 기본 Supervisor 모델
+    "vllm-uncensored": {
+      "name": "vLLM DeepSeek V4.1 Flash Uncensored",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "http://AL03240578.local:18083/v1" },
+      "models": {
+        "deepseek-v4.1-flash-ezo-uncensored": {
+          "name": "DeepSeek-V4.1-Flash Uncensored",
+          "capabilities": {
+            "tools": true,
+            "input": ["text", "image"],
+            "output": ["text"],
+            "reasoning": { "supported": true, "effort": ["low", "high", "xhigh", "max"] }
+          },
+          "limit": { "context": 1048576, "output": 262144 },
+          "compatibility": { "reasoningField": "reasoning" },
+          "settings": { "reasoningEffort": "max" }
+        }
+      }
+    }
+  },
+
+  // 모델을 지정하지 않은 세션의 기본값 (외부 모델로 넘어가지 않게 명시)
+  "model": "vllm-deepseek/deepseek-v4.1-flash",
+
+  // 외부(상용·무료 호스팅) 모델 자동 대체 차단: 모든 provider 금지 후 로컬 vLLM만 허용 (마지막 일치 규칙 우선)
+  "policies": [
+    { "action": "provider.use", "resource": "*", "effect": "deny" },
+    { "action": "provider.use", "resource": "vllm-deepseek", "effect": "allow" },
+    { "action": "provider.use", "resource": "vllm-uncensored", "effect": "allow" },
+    { "action": "websearch.use", "resource": "*", "effect": "deny" }
+  ],
+
+  // 외부 통신 최소화
+  "update": "disable",
+  "share": "disabled",
+  // 로컬 포트 자동 탐색(Ollama/LM Studio/vLLM :8000) 끄기
+  "plugins": ["-opencode.provider.ollama", "-opencode.provider.lmstudio", "-opencode.provider.vllm"],
+
+  // 모든 에이전트 공통 권한 (에이전트별 규칙이 뒤에 붙어 우선한다)
+  "permissions": [
+    { "action": "webfetch", "resource": "*", "effect": "deny" },
+    { "action": "websearch", "resource": "*", "effect": "deny" },
+    // 되돌리기 어렵거나 범위가 넓은 명령은 사람 승인
+    { "action": "shell", "resource": "sudo *", "effect": "ask" },
+    { "action": "shell", "resource": "rm -rf *", "effect": "ask" },
+    { "action": "shell", "resource": "git push *", "effect": "ask" },
+    { "action": "shell", "resource": "git reset --hard *", "effect": "ask" },
+    { "action": "shell", "resource": "git clean *", "effect": "ask" },
+    { "action": "shell", "resource": "pkill *", "effect": "ask" },
+    { "action": "shell", "resource": "killall *", "effect": "ask" },
+    { "action": "shell", "resource": "herdr server *", "effect": "deny" },
+    { "action": "shell", "resource": "herdr workspace close *", "effect": "deny" }
+  ]
+}

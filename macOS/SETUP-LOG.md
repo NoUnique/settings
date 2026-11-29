@@ -2097,3 +2097,30 @@ defaults write -g com.apple.keyboard.fnState -bool true
 
 - 적용 뒤 시스템 설정 화면에서 스위치가 켜진 것을 확인했다(macOS 26).
 - `setup.sh`가 `scripts/*.sh`를 전부 실행하므로 다음 맥에서는 자동으로 적용된다.
+
+---
+
+## 29. 멀티 에이전트 개발 환경 — fleet (herdr + OpenCode + Claude Code) ✅ 선택 설치
+
+**실행: [`fleet/install.sh`](fleet/install.sh)** · 운영 가이드: [`fleet/config/fleet/README.md`](fleet/config/fleet/README.md)
+
+프로젝트 폴더에서 `fleet` 한 번이면 herdr 위에 팀이 뜬다.
+- **Supervisor**: OpenCode, 로컬 vLLM 모델. 계획을 세우고 일을 나눈다.
+- **Advisor**: Claude Code. 설계 자문과 리뷰를 맡는다.
+- **Worker**: OpenCode 6개, 3×2 격자로 놓인다.
+
+Ghostty를 꺼도 팀은 herdr 서버에서 계속 돈다. setup.sh가 자동으로 설치하지 않으니 필요한 맥에서만 직접 실행한다.
+
+| 구성 | 파일 |
+|---|---|
+| CLI | `fleet/bin/fleet` → `~/.local/bin/fleet` (Python 3 표준 라이브러리만) |
+| 중앙 설정·역할 지침 | `fleet/config/fleet/` → `~/.config/fleet/` |
+| OpenCode | `fleet/config/opencode/` → provider·정책·권한(`opencode.jsonc`), 에이전트 정의, skill, 화면 설정(병합) |
+| herdr | `fleet/config/herdr/config.toml` (외부 확인 끔, 자체 복원 끔, 알림, 에이전트 바로가기 키) |
+
+**함정**
+- **OpenCode 2.x 설정 형식**: v1 문서(opencode.ai/docs)와 형식이 다르다. `providers`·`package`·`settings.baseURL`·`policies` 같은 v2 형식을 쓴다.
+- **끊긴 작업 이어받기**: OpenCode v2는 끊긴 작업을 같은 DB를 여는 서버에서 이어 실행한다. 그래서 fleet 에이전트는 전용 DB(`OPENCODE_DB`)를 쓴다. 기본 DB를 쓰면 평소 `opencode`를 켤 때 꺼 둔 팀이 다시 살아난다.
+- **herdr 자체 복원은 끈다**: herdr의 에이전트 자동 복원은 고정 인자로만 재시작해서 모델과 지침이 빠진다. 복원은 `fleet resume`이 맡는다.
+- **모델이 바뀌지 않음**: OpenCode TUI에는 `--model` 옵션이 없다. 그래서 모델은 `OPENCODE_CONFIG_CONTENT` 환경변수와 `--standalone`으로 넘긴다.
+- **Claude 지침 전달**: 여러 줄 지침을 herdr 인자로 넘기면 거부된다. 그래서 `--append-system-prompt-file`로 넘긴다.

@@ -1,0 +1,22 @@
+onboarding = false
+# herdr 설정 — 기본값과 다른 항목만 적었다. 전체 목록: herdr --default-config
+# fleet(멀티 에이전트 팀)과 함께 쓰기 위해 바꾼 값들이다. 자세한 이유: ~/.config/fleet/README.md
+
+[update]
+# herdr.dev로의 백그라운드 확인 끄기 (외부 통신 최소화). 업데이트는 brew upgrade herdr.
+version_check = false
+manifest_check = false
+
+[ui.toast]
+# 작업 완료·승인 대기 알림을 herdr 화면 안에 띄운다.
+delivery = "herdr"
+
+[session]
+# 서버 재시작 후 herdr가 에이전트를 직접 되살리지 않는다.
+# herdr는 `opencode --session <id>`처럼 고정 인자로만 재시작해 모델·에이전트·환경 설정이 빠진다.
+# fleet 팀은 `fleet resume`이 원래 설정 그대로 되살린다.
+resume_agents_on_restore = false
+
+[keys]
+# 왼쪽 목록의 N번째 에이전트로 바로 이동: Ctrl+B → Option+1..9
+focus_agent = "prefix+alt+1..9"

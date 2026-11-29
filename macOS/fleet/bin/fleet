@@ -1,0 +1,1559 @@
+#!/usr/bin/env python3
+"""fleet — herdr 위에서 OpenCode Supervisor/Worker + Claude Code Advisor 팀을 다루는 경량 CLI.
+
+상주 데몬 없음. 상태는 ~/.local/share/fleet/fleet.db(SQLite, WAL) 하나에 둔다.
+herdr/OpenCode/Claude Code 공식 CLI만 호출한다. 운영 가이드: ~/.config/fleet/README.md
+"""
+import argparse, fcntl, hashlib, json, os, re, secrets, signal, sqlite3, subprocess, sys, time, uuid
+from contextlib import contextmanager
+from pathlib import Path
+
+HOME = Path.home()
+CONF_DIR = HOME / ".config/fleet"
+CONF_FILE = CONF_DIR / "config.json"
+PROMPT_DIR = CONF_DIR / "prompts"
+DATA = HOME / ".local/share/fleet"
+DB_PATH = DATA / "fleet.db"
+LOG_FILE = DATA / "fleet.log"
+SELF = str(Path(__file__).resolve())
+
+ENV_BASE = {  # OpenCode 에이전트 공통: 외부 통신·외부 모델 대체 차단
+    "OPENCODE_DISABLE_MODELS_FETCH": "1",
+    "OPENCODE_DISABLE_FREE_MODELS": "1",
+    "OPENCODE_DISABLE_AUTOUPDATE": "1",
+    "OPENCODE_DISABLE_CLAUDE_CODE": "1",
+    # fleet 에이전트 대화는 별도 DB에 둔다. 기본 DB를 쓰면 사용자가 평소 opencode를 켤 때 뜨는 공용
+    # 백그라운드 서비스가 중단된 fleet 작업을 이어서 실행해 버린다 (2026-11-29 실제로 겪음).
+    "OPENCODE_DB": str(Path.home() / ".local/share/fleet/opencode.db"),
+}
+IDLE = ("idle", "done")
+
+
+class FleetError(Exception):
+    pass
+
+
+def now():
+    return time.time()
+
+
+def log(msg):
+    DATA.mkdir(parents=True, exist_ok=True)
+    with open(LOG_FILE, "a") as f:
+        f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + f"[{os.getpid()}] {msg}\n")
+
+
+def die(msg, code=1):
+    print(f"fleet: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+# ───────────────────────────── config ─────────────────────────────
+DEFAULT_CONF = {
+    "supervisor": {"harness": "opencode", "model": None},
+    "workers": {"harness": "opencode", "model": None, "defaultCount": 4, "maxCount": 8,
+                "defaultRoles": ["implementation", "implementation", "testing", "review"]},
+    "advisor": {"enabled": True, "harness": "claude", "model": "default",
+                "maxConsultationsPerTask": 5, "maxDiscussionRounds": 3, "replyTimeoutSec": 900},
+    "orchestration": {"reuseExistingAgents": True, "allowWorkerCommunication": True,
+                      "messageDeliveryTimeoutSec": 3600, "maxTaskAttempts": 3},
+    "recovery": {"restoreSessions": True, "restoreTeamState": True,
+                 "resumeInterruptedTasks": False, "preventDuplicateAgents": True},
+}
+
+
+def load_conf():
+    conf = json.loads(json.dumps(DEFAULT_CONF))
+    if CONF_FILE.exists():
+        user = json.loads(CONF_FILE.read_text())
+        for k, v in user.items():
+            if isinstance(v, dict) and isinstance(conf.get(k), dict):
+                conf[k].update(v)
+            else:
+                conf[k] = v
+    return conf
+
+
+# ───────────────────────────── db ─────────────────────────────
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS teams(
+  id TEXT PRIMARY KEY, project_id TEXT, project_root TEXT, project_name TEXT,
+  workspace_id TEXT, status TEXT, advisor_enabled INT, supervisor_model TEXT, worker_model TEXT,
+  max_workers INT, stopped_by_user INT DEFAULT 0, created_at REAL, updated_at REAL);
+CREATE TABLE IF NOT EXISTS agents(
+  team_id TEXT, name TEXT, kind TEXT, role TEXT, model TEXT, session_id TEXT, pane_id TEXT,
+  hname TEXT, status TEXT, user_stopped INT DEFAULT 0, splits INT DEFAULT 0, seq INT,
+  created_at REAL, updated_at REAL, PRIMARY KEY(team_id, name));
+CREATE TABLE IF NOT EXISTS tasks(
+  team_id TEXT, id TEXT, title TEXT, spec TEXT, assignee TEXT, status TEXT, depends TEXT,
+  files TEXT, attempts INT DEFAULT 0, result TEXT, created_by TEXT, created_at REAL, updated_at REAL,
+  PRIMARY KEY(team_id, id));
+CREATE TABLE IF NOT EXISTS messages(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, team_id TEXT, sender TEXT, recipient TEXT, body TEXT,
+  task_id TEXT, kind TEXT, status TEXT, created_at REAL, delivered_at REAL);
+CREATE TABLE IF NOT EXISTS events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, team_id TEXT, ts REAL, kind TEXT, detail TEXT);
+CREATE INDEX IF NOT EXISTS msg_q ON messages(team_id, recipient, status);
+"""
+
+
+def db():
+    DATA.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(str(DB_PATH), timeout=30, isolation_level=None)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("PRAGMA busy_timeout=30000")
+    c.executescript(SCHEMA)
+    return c
+
+
+@contextmanager
+def tx(c):
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        yield c
+        c.execute("COMMIT")
+    except BaseException:
+        c.execute("ROLLBACK")
+        raise
+
+
+def event(c, team_id, kind, detail=""):
+    c.execute("INSERT INTO events(team_id,ts,kind,detail) VALUES(?,?,?,?)", (team_id, now(), kind, detail))
+    log(f"{team_id} {kind} {detail}")
+
+
+@contextmanager
+def team_lock(team_id):
+    d = DATA / "teams" / team_id
+    d.mkdir(parents=True, exist_ok=True)
+    with open(d / "roster.lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+# ───────────────────────────── herdr ─────────────────────────────
+def herdr(*args, check=True, timeout=60):
+    p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=timeout)
+    out = p.stdout.strip()
+    if p.returncode != 0:
+        if not check:
+            return None
+        err = (p.stderr or out).strip()
+        raise FleetError(f"herdr {' '.join(args[:3])}: {err[:400]}")
+    try:
+        return json.loads(out) if out.startswith("{") else out
+    except json.JSONDecodeError:
+        return out
+
+
+def server_running():
+    p = subprocess.run(["herdr", "status", "--json"], capture_output=True, text=True)
+    try:
+        return json.loads(p.stdout)["server"]["running"]
+    except Exception:
+        return False
+
+
+def ensure_server():
+    if server_running():
+        return
+    # 헤드리스 서버. herdr가 스스로 setsid + launchd 사용자 컨텍스트로 옮겨 Ghostty 종료와 무관하게 산다.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("FLEET_", "HERDR_"))}
+    subprocess.Popen(["herdr", "server"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True, env=env)
+    for _ in range(50):
+        if server_running():
+            log("herdr server started")
+            return
+        time.sleep(0.2)
+    raise FleetError("herdr 서버를 시작하지 못했다 (herdr status 확인)")
+
+
+def herdr_agents():
+    """herdr에 살아 있는 에이전트 {hname: info}"""
+    r = herdr("agent", "list", check=False)
+    if not isinstance(r, dict):
+        return {}
+    return {a.get("name"): a for a in r.get("result", {}).get("agents", []) if a.get("name")}
+
+
+def herdr_panes(ws):
+    r = herdr("pane", "list", "--workspace", ws, check=False)
+    if not isinstance(r, dict):
+        return {}
+    return {p["pane_id"]: p for p in r.get("result", {}).get("panes", [])}
+
+
+def workspace_exists(ws):
+    return bool(ws) and isinstance(herdr("workspace", "get", ws, check=False), dict)
+
+
+def agent_state(team, a):
+    info = herdr_agents().get(a["hname"])
+    return info.get("agent_status", "unknown") if info else None
+
+
+# ───────────────────────────── project / team ─────────────────────────────
+def project_of(path):
+    path = Path(path).resolve()
+    p = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    root = Path(p.stdout.strip()) if p.returncode == 0 else path
+    pid = re.sub(r"[^a-z0-9]+", "-", root.name.lower()).strip("-")[:24] or "root"
+    pid += "-" + hashlib.sha1(str(root).encode()).hexdigest()[:6]
+    return str(root), pid, root.name
+
+
+def new_team_id():
+    t = int(time.time()) % (36 ** 4)
+    s = ""
+    for _ in range(4):
+        t, r = divmod(t, 36)
+        s = "0123456789abcdefghijklmnopqrstuvwxyz"[r] + s
+    return "t" + s + secrets.token_hex(1)[:1]
+
+
+def current_team(c, args=None, need=True, project=None):
+    tid = (getattr(args, "team", None) if args else None) or os.environ.get("FLEET_TEAM")
+    if tid:
+        t = c.execute("SELECT * FROM teams WHERE id=?", (tid,)).fetchone()
+    else:
+        root, pid, _ = project or project_of(os.getcwd())
+        t = c.execute("SELECT * FROM teams WHERE project_id=? ORDER BY (status='running') DESC, updated_at DESC LIMIT 1",
+                      (pid,)).fetchone()
+    if not t and need:
+        raise FleetError("이 프로젝트의 팀이 없다. `fleet start`로 시작한다.")
+    return t
+
+
+def agents_of(c, tid, alive_only=False):
+    q = "SELECT * FROM agents WHERE team_id=?" + (" AND status IN ('running','draining')" if alive_only else "")
+    return c.execute(q + " ORDER BY seq", (tid,)).fetchall()
+
+
+def get_agent(c, tid, name):
+    a = c.execute("SELECT * FROM agents WHERE team_id=? AND name=?", (tid, name)).fetchone()
+    if not a:
+        raise FleetError(f"{name}: 이 팀에 없는 에이전트")
+    return a
+
+
+def me():
+    return os.environ.get("FLEET_AGENT", "user")
+
+
+# ───────────────────────────── opencode models ─────────────────────────────
+def read_jsonc(path):
+    """주석(//, /* */)과 끝 쉼표를 허용하는 JSONC 읽기. 문자열 안의 // (URL)는 건드리지 않는다."""
+    src, out, i, n = Path(path).read_text(), [], 0, 0
+    n = len(src)
+    while i < n:
+        ch = src[i]
+        if ch == '"':
+            j = i + 1
+            while j < n and src[j] != '"':
+                j += 2 if src[j] == "\\" else 1
+            out.append(src[i:j + 1]); i = j + 1
+        elif src.startswith("//", i):
+            while i < n and src[i] != "\n":
+                i += 1
+        elif src.startswith("/*", i):
+            i = src.index("*/", i) + 2
+        else:
+            out.append(ch); i += 1
+    return json.loads(re.sub(r",(\s*[}\]])", r"\1", "".join(out)))
+
+
+def opencode_models():
+    """OpenCode 전역 설정에서 등록된 provider/model 목록. opencode를 실행하지 않는다(백그라운드 서비스가 뜨지 않게)."""
+    models = set()
+    for name in ("opencode.jsonc", "opencode.json"):
+        f = HOME / ".config/opencode" / name
+        if f.exists():
+            try:
+                for prov, pv in (read_jsonc(f).get("providers") or {}).items():
+                    for m in (pv.get("models") or {}):
+                        models.add(f"{prov}/{m}")
+            except Exception as e:
+                log(f"opencode config parse error {f}: {e}")
+    return models
+
+
+def check_model(model):
+    if not model:
+        raise FleetError("모델이 지정되지 않았다 (~/.config/fleet/config.json)")
+    base = model.split("#")[0]
+    ms = opencode_models()
+    if ms and base not in ms:
+        raise FleetError(f"OpenCode에 등록되지 않은 모델: {model}\n  등록된 모델: {', '.join(sorted(ms))}")
+
+
+def new_session_id():
+    # OpenCode Identifier.descending()과 같은 형식: ses_ + 12hex(시간 반전) + 14 base62
+    cur = (int(time.time() * 1000) * 0x1000 + 1)
+    val = (~cur) & ((1 << 48) - 1)
+    head = "".join(f"{(val >> (40 - 8 * i)) & 0xff:02x}" for i in range(6))
+    chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    return "ses_" + head + "".join(chars[b % 62] for b in secrets.token_bytes(14))
+
+
+# ───────────────────────────── agent launch ─────────────────────────────
+LABELS = {"supervisor": "SUPERVISOR", "advisor": "ADVISOR"}
+
+
+def label_of(a):
+    if a["name"].startswith("worker-"):
+        return f"[WORKER-{a['name'][7:]}] OpenCode / {a['role']} / {a['model'].split('/')[-1]}"
+    if a["name"] == "advisor":
+        return "[ADVISOR] Claude Code"
+    return f"[SUPERVISOR] OpenCode / {a['model'].split('/')[-1]}"
+
+
+def write_instructions(team, a):
+    """에이전트별 지침 파일 (프로젝트 밖). OpenCode instructions / Claude --append-system-prompt로 들어간다."""
+    role_file = "supervisor.md" if a["name"] == "supervisor" else ("advisor.md" if a["name"] == "advisor" else "worker.md")
+    body = (PROMPT_DIR / role_file).read_text()
+    head = (f"# Fleet identity\n- You are **{a['name']}** (role: {a['role']}) in fleet team `{team['id']}`.\n"
+            f"- Project root: {team['project_root']}\n- Your model: {a['model']}\n"
+            f"- Talk to teammates only through the `fleet` CLI (it is on PATH). Run `fleet whoami` / `fleet status` any time.\n\n")
+    d = DATA / "teams" / team["id"] / "agents"
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"{a['name']}.md"
+    f.write_text(head + body)
+    return f
+
+
+def agent_env(team, a, instr):
+    env = {"FLEET_TEAM": team["id"], "FLEET_AGENT": a["name"], "FLEET_ROLE": a["role"] or ""}
+    if a["kind"] == "opencode":
+        oc_agent = "fleet-supervisor" if a["name"] == "supervisor" else "fleet-worker"
+        env.update(ENV_BASE)
+        env["OPENCODE_CONFIG_CONTENT"] = json.dumps({
+            "default_agent": oc_agent,
+            "agents": {oc_agent: {"model": a["model"]}},
+            "instructions": [str(instr)],
+        })
+    return env
+
+
+def launch_argv(team, a, resume, instr):
+    if a["kind"] == "opencode":
+        return ["--standalone", "-s", a["session_id"]]
+    argv = ["--resume", a["session_id"]] if resume else ["--session-id", a["session_id"]]
+    model = (a["model"] or "default")
+    if model != "default":
+        argv += ["--model", model]
+    argv += ["--append-system-prompt-file", str(instr),
+             "--disallowedTools", "Edit", "Write", "NotebookEdit",
+             "--allowedTools", "Read", "Grep", "Glob",
+             "Bash(fleet send:*)", "Bash(fleet status:*)", "Bash(fleet whoami:*)",
+             "Bash(fleet task list:*)", "Bash(fleet task show:*)", "Bash(fleet inbox:*)",
+             "Bash(git diff:*)", "Bash(git log:*)", "Bash(git status:*)", "Bash(git show:*)"]
+    return argv
+
+
+def env_flags(env):
+    out = []
+    for k, v in env.items():
+        out += ["--env", f"{k}={v}"]
+    return out
+
+
+def place_pane(c, team, a, env, grid=None):
+    """에이전트용 새 pane을 만든다. 반환: pane_id, workspace_id(새로 만든 경우)
+    grid=(k, cols, placed): Worker 화면을 처음 만들 때 k번째 Worker를 cols열 x 2행 격자에 놓는다.
+    split --ratio는 원래 칸에 남길 비율이라, 윗줄은 1/cols, 1/(cols-1)… 로 잘라야 열 너비가 같아진다."""
+    ws = team["workspace_id"]
+    root = team["project_root"]
+    if not workspace_exists(ws):
+        r = herdr("workspace", "create", "--cwd", root, "--label", f"fleet:{team['project_name']}",
+                  "--no-focus", *env_flags(env))["result"]
+        ws = r["workspace"]["workspace_id"]
+        c.execute("UPDATE teams SET workspace_id=?, updated_at=? WHERE id=?", (ws, now(), team["id"]))
+        # 첫 pane은 이 에이전트가 쓴다
+        return r["root_pane"]["pane_id"], ws
+    panes = herdr_panes(ws)
+    live = [x for x in agents_of(c, team["id"], alive_only=True) if x["pane_id"] in panes and x["name"] != a["name"]]
+    if a["name"].startswith("worker-"):
+        workers = [x for x in live if x["name"].startswith("worker-")]
+        if grid and workers:
+            k, cols, placed = grid
+            if 0 < k < cols:            # 윗줄: 직전 칸(남은 폭 전체)을 오른쪽으로 자른다
+                tgt, direction, ratio = placed[k - 1], "right", 1.0 / (cols - k + 1)
+            elif cols <= k < 2 * cols:  # 아랫줄: 같은 열의 윗칸을 반으로 자른다
+                tgt, direction, ratio = placed[k - cols], "down", 0.5
+            else:
+                tgt = None
+            if tgt:
+                r = herdr("pane", "split", tgt, "--direction", direction, "--ratio", f"{ratio:.4f}",
+                          "--cwd", root, "--no-focus", *env_flags(env))["result"]
+                return r["pane"]["pane_id"], ws
+        if not workers:
+            r = herdr("tab", "create", "--workspace", ws, "--cwd", root, "--label", "workers",
+                      "--no-focus", *env_flags(env))["result"]
+            return r["root_pane"]["pane_id"], ws
+        target = min(workers, key=lambda x: (x["splits"], x["seq"]))
+    else:
+        top = [x for x in live if not x["name"].startswith("worker-")]
+        if not top:
+            r = herdr("tab", "create", "--workspace", ws, "--cwd", root, "--label", "team",
+                      "--no-focus", *env_flags(env))["result"]
+            return r["root_pane"]["pane_id"], ws
+        target = top[0]
+    direction = "right" if target["splits"] % 2 == 0 else "down"
+    r = herdr("pane", "split", target["pane_id"], "--direction", direction, "--cwd", root,
+              "--no-focus", *env_flags(env))["result"]
+    c.execute("UPDATE agents SET splits=splits+1 WHERE team_id=? AND name=?", (team["id"], target["name"]))
+    return r["pane"]["pane_id"], ws
+
+
+def launch(c, team, name, resume, grid=None):
+    """에이전트 1개를 새 pane에서 실행한다. 이미 살아 있으면 아무것도 안 한다(중복 방지)."""
+    a = get_agent(c, team["id"], name)
+    if a["hname"] in herdr_agents():
+        return False
+    team = c.execute("SELECT * FROM teams WHERE id=?", (team["id"],)).fetchone()
+    instr = write_instructions(team, a)
+    env = agent_env(team, a, instr)
+    pane, ws = place_pane(c, team, a, env, grid)
+    herdr("pane", "rename", pane, label_of(a), check=False)
+    argv = launch_argv(team, a, resume, instr)
+    try:
+        herdr("agent", "start", a["hname"], "--kind", a["kind"], "--pane", pane, "--timeout", "60000", "--", *argv,
+              timeout=90)
+    except Exception:
+        herdr("pane", "close", pane, check=False)  # 실패한 pane을 남기지 않는다
+        reap(team["id"], name)
+        raise
+    c.execute("UPDATE agents SET pane_id=?, status='running', user_stopped=0, updated_at=? WHERE team_id=? AND name=?",
+              (pane, now(), team["id"], name))
+    event(c, team["id"], "agent.start", f"{name} pane={pane} resume={resume} session={a['session_id']}")
+    if grid is not None:
+        grid[2].append(pane)
+    return True
+
+
+def launch_all(c, team, names, resume_of):
+    """여러 에이전트를 띄운다. Worker 화면이 비어 있으면 Worker들을 cols x 2 격자(같은 크기)로 놓는다."""
+    started = []
+    ws = c.execute("SELECT workspace_id FROM teams WHERE id=?", (team["id"],)).fetchone()[0]
+    panes = herdr_panes(ws) if workspace_exists(ws) else {}
+    live_workers = [x for x in agents_of(c, team["id"], alive_only=True)
+                    if x["name"].startswith("worker-") and x["pane_id"] in panes]
+    wnames = [n for n in names if n.startswith("worker-")]
+    grid = None
+    if wnames and not live_workers:
+        cols = max(1, -(-len(wnames) // 2))
+        grid = [0, cols, []]
+    for n in names:
+        a = get_agent(c, team["id"], n)
+        g = None
+        if grid is not None and n.startswith("worker-"):
+            g = (len(grid[2]), grid[1], grid[2])
+        if launch(c, team, n, resume=resume_of(a), grid=g):
+            started.append(n)
+    return started
+
+
+def register_agent(c, team, name, kind, role, model):
+    seq = (c.execute("SELECT COALESCE(MAX(seq),0)+1 FROM agents WHERE team_id=?", (team["id"],)).fetchone()[0])
+    short = "sup" if name == "supervisor" else ("adv" if name == "advisor" else "w" + name[7:])
+    hname = f"f{team['id'][1:]}-{short}"
+    sid = new_session_id() if kind == "opencode" else str(uuid.uuid4())
+    c.execute("INSERT INTO agents(team_id,name,kind,role,model,session_id,pane_id,hname,status,seq,created_at,updated_at)"
+              " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+              (team["id"], name, kind, role, model, sid, None, hname, "new", seq, now(), now()))
+
+
+def next_worker_name(c, tid):
+    n = c.execute("SELECT name FROM agents WHERE team_id=? AND name LIKE 'worker-%'", (tid,)).fetchall()
+    used = [int(x[0][7:]) for x in n if x[0][7:].isdigit()]
+    return f"worker-{(max(used) + 1 if used else 1):02d}"
+
+
+# ───────────────────────────── process cleanup ─────────────────────────────
+def ancestors():
+    pids, pid = set(), os.getpid()
+    while pid > 1:
+        pids.add(pid)
+        p = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True)
+        try:
+            pid = int(p.stdout.strip())
+        except ValueError:
+            break
+    return pids
+
+
+def tagged_procs(team_id, agent=None):
+    """환경변수 FLEET_TEAM(=팀)과 FLEET_AGENT(=에이전트)로 표시된 프로세스. 팀 밖은 절대 건드리지 않는다."""
+    p = subprocess.run(["ps", "-E", "-ww", "-ax", "-o", "pid=,command="], capture_output=True, text=True)
+    t_re = re.compile(rf"(^|\s)FLEET_TEAM={re.escape(team_id)}(\s|$)")
+    a_re = re.compile(rf"(^|\s)FLEET_AGENT={re.escape(agent)}(\s|$)") if agent else None
+    h_re = re.compile(rf"(^|\s)FLEET_HELPER_FOR={re.escape(agent)}(\s|$)") if agent else None
+    skip = ancestors()
+    out = []
+    for line in p.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        pid_s, _, cmd = line.partition(" ")
+        if not pid_s.isdigit() or int(pid_s) in skip or not t_re.search(cmd):
+            continue
+        if a_re and not (a_re.search(cmd) or h_re.search(cmd)):
+            continue
+        out.append((int(pid_s), cmd[:120]))
+    return out
+
+
+def reap(team_id, agent=None, grace=2.0):
+    procs = tagged_procs(team_id, agent)
+    for pid, _ in procs:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    deadline = now() + grace
+    while now() < deadline and tagged_procs(team_id, agent):
+        time.sleep(0.2)
+    left = tagged_procs(team_id, agent)
+    for pid, _ in left:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    return len(procs), len(left)
+
+
+# ───────────────────────────── messaging ─────────────────────────────
+SECRET_RE = re.compile(r"(sk-[A-Za-z0-9]{16,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|"
+                       r"ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|(?i:password|passwd|api[_-]?key|secret)\s*[:=]\s*\S{6,})")
+
+
+def render(m):
+    head = f"[fleet] {m['kind']} #{m['id']} from {m['sender']}" + (f" (task {m['task_id']})" if m["task_id"] else "")
+    body = m["body"]
+    if len(body) > 6000:
+        body = body[:2500] + f"\n…(truncated; full text: fleet inbox show {m['id']})"
+    reply = "" if m["sender"] in ("user", "fleet") else f"\n— reply with: fleet send {m['sender']} \"...\""
+    return f"{head}\n{body}{reply}"
+
+
+def enqueue(c, team, sender, recipient, body, kind="msg", task_id=None):
+    if recipient not in [a["name"] for a in agents_of(c, team["id"])]:
+        raise FleetError(f"{recipient}: 이 팀에 없는 에이전트 (fleet status로 확인)")
+    cur = c.execute("INSERT INTO messages(team_id,sender,recipient,body,task_id,kind,status,created_at)"
+                    " VALUES(?,?,?,?,?,?, 'queued', ?)", (team["id"], sender, recipient, body, task_id, kind, now()))
+    return cur.lastrowid
+
+
+def spawn_helper(team_id, target, *cmd):
+    env = {k: v for k, v in os.environ.items() if k not in ("FLEET_AGENT", "FLEET_ROLE")}
+    env.update({"FLEET_TEAM": team_id, "FLEET_HELPER_FOR": target})
+    subprocess.Popen([sys.executable, SELF, *cmd], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=open(LOG_FILE, "a"), start_new_session=True, env=env)
+
+
+def try_deliver(c, team, name):
+    """대상이 입력 가능(idle/done)할 때만 큐를 비운다. 바쁘면 배달 도우미를 띄운다."""
+    a = get_agent(c, team["id"], name)
+    if a["status"] not in ("running", "draining"):
+        return "held"  # 꺼진 에이전트: 재개되면 배달
+    st = agent_state(team, a)
+    if st in IDLE:
+        lockf = DATA / "teams" / team["id"] / f"deliver-{name}.lock"
+        with open(lockf, "w") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return "queued"  # 다른 배달 진행 중
+            msgs = c.execute("SELECT * FROM messages WHERE team_id=? AND recipient=? AND status='queued' ORDER BY id",
+                             (team["id"], name)).fetchall()
+            if not msgs:
+                return "empty"
+            text = "\n\n".join(render(m) for m in msgs)
+            herdr("agent", "prompt", a["hname"], text, timeout=60)
+            ids = [m["id"] for m in msgs]
+            c.execute(f"UPDATE messages SET status='delivered', delivered_at=? WHERE id IN ({','.join('?' * len(ids))})",
+                      (now(), *ids))
+            event(c, team["id"], "msg.delivered", f"{name} ids={ids}")
+            return "delivered"
+    if st is None:
+        return "held"
+    spawn_helper(team["id"], name, "_deliver", team["id"], name)
+    return "queued"
+
+
+def cmd_deliver(args):
+    """(내부) 대상이 idle이 될 때까지 기다렸다 배달한다. 끝나면 종료하는 단기 프로세스."""
+    c = db()
+    lockf = DATA / "teams" / args.team_id / f"waiter-{args.name}.lock"
+    with open(lockf, "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return  # 이미 다른 도우미가 기다리는 중
+        team = c.execute("SELECT * FROM teams WHERE id=?", (args.team_id,)).fetchone()
+        limit = now() + load_conf()["orchestration"]["messageDeliveryTimeoutSec"]
+        while now() < limit:
+            if team["status"] != "running":
+                return
+            a = get_agent(c, team["id"], args.name)
+            if a["status"] not in ("running", "draining"):
+                return
+            herdr("agent", "wait", a["hname"], "--until", "idle", "--until", "done", "--timeout", "60000",
+                  check=False, timeout=75)
+            r = try_deliver(c, team, args.name)
+            if r in ("delivered", "empty", "held"):
+                if r == "delivered" and c.execute(
+                        "SELECT 1 FROM messages WHERE team_id=? AND recipient=? AND status='queued'",
+                        (team["id"], args.name)).fetchone():
+                    continue
+                return
+            time.sleep(1)
+            team = c.execute("SELECT * FROM teams WHERE id=?", (args.team_id,)).fetchone()
+        event(c, args.team_id, "msg.timeout", f"{args.name}: 배달 대기 시간 초과, 큐에 남김")
+
+
+def read_body(text):
+    if text == "-" or text is None:
+        return sys.stdin.read().strip()
+    return text
+
+
+def cmd_send(args):
+    c = db()
+    team = current_team(c, args)
+    body = read_body(args.message)
+    sender = me()
+    conf = load_conf()
+    if (sender.startswith("worker-") and args.to.startswith("worker-")
+            and not conf["orchestration"]["allowWorkerCommunication"]):
+        raise FleetError("Worker 간 통신이 꺼져 있다 (orchestration.allowWorkerCommunication)")
+    if args.to == "advisor" and SECRET_RE.search(body):
+        raise FleetError("Advisor(외부 Claude)로 보내는 메시지에 비밀정보로 보이는 값이 있어 보내지 않았다.")
+    with tx(c):
+        mid = enqueue(c, team, sender, args.to, body, "reply" if sender == "advisor" else "msg", args.task)
+        event(c, team["id"], "msg.queued", f"#{mid} {sender}->{args.to}")
+    r = try_deliver(c, team, args.to)
+    print(f"message #{mid} → {args.to}: {r}")
+
+
+def cmd_ask(args):
+    c = db()
+    team = current_team(c, args)
+    conf = load_conf()["advisor"]
+    if not team["advisor_enabled"]:
+        raise FleetError("이 팀은 Advisor 없이 실행 중이다 (--no-advisor). 로컬 모델만으로 진행한다.")
+    adv = get_agent(c, team["id"], "advisor")
+    if adv["status"] not in ("running", "draining"):
+        raise FleetError(f"Advisor가 실행 중이 아니다 (status={adv['status']}). Advisor 없이 진행하거나 사용자에게 알린다.")
+    body = read_body(args.message)
+    if SECRET_RE.search(body):
+        raise FleetError("비밀정보로 보이는 값이 있어 Advisor(외부 Claude)로 보내지 않았다. 해당 부분을 빼고 다시 보낸다.")
+    task = args.task or "-"
+    asks = c.execute("SELECT body FROM messages WHERE team_id=? AND kind='ask' AND COALESCE(task_id,'-')=? ORDER BY id",
+                     (team["id"], task)).fetchall()
+    consults = sum(1 for x in asks if not x["body"].startswith("[follow-up]"))
+    rounds = 0
+    for x in reversed(asks):
+        if x["body"].startswith("[follow-up]"):
+            rounds += 1
+        else:
+            break
+    if args.followup:
+        if rounds + 1 > conf["maxDiscussionRounds"]:
+            raise FleetError(f"task {task}: 후속 토론 {conf['maxDiscussionRounds']}회 한도에 도달했다. 지금까지의 조언으로 결정한다.")
+        body = "[follow-up] " + body
+    elif consults + 1 > conf["maxConsultationsPerTask"]:
+        raise FleetError(f"task {task}: Advisor 자문 {conf['maxConsultationsPerTask']}회 한도에 도달했다.")
+    with tx(c):
+        mid = enqueue(c, team, me(), "advisor", body, "ask", args.task)
+        event(c, team["id"], "advisor.ask", f"#{mid} task={task}")
+    r = try_deliver(c, team, "advisor")
+    spawn_helper(team["id"], "advisor", "_watch_ask", team["id"], str(mid), me())
+    print(f"ask #{mid} → advisor: {r}. 답은 메시지로 온다(최대 {conf['replyTimeoutSec']}s 후 시간 초과 통보).")
+
+
+def cmd_watch_ask(args):
+    """(내부) Advisor가 제한 시간 안에 답하지 않으면 요청자에게 알린다. 무한 대기 방지."""
+    c = db()
+    conf = load_conf()["advisor"]
+    asked = c.execute("SELECT * FROM messages WHERE id=?", (int(args.mid),)).fetchone()
+    deadline = asked["created_at"] + conf["replyTimeoutSec"]
+    while now() < deadline:
+        time.sleep(10)
+        team = c.execute("SELECT * FROM teams WHERE id=?", (args.team_id,)).fetchone()
+        if team["status"] != "running":
+            return
+        if c.execute("SELECT 1 FROM messages WHERE team_id=? AND sender='advisor' AND recipient=? AND id>?",
+                     (args.team_id, args.requester, asked["id"])).fetchone():
+            return
+    team = c.execute("SELECT * FROM teams WHERE id=?", (args.team_id,)).fetchone()
+    adv = get_agent(c, args.team_id, "advisor")
+    st = agent_state(team, adv)
+    with tx(c):
+        mid = enqueue(c, team, "fleet", args.requester,
+                      f"Advisor did not reply to ask #{asked['id']} within {conf['replyTimeoutSec']}s "
+                      f"(advisor herdr state: {st}). It may be blocked on approval, rate-limited, or offline. "
+                      f"Continue without it or tell the user; do not wait indefinitely.", "system", asked["task_id"])
+        event(c, args.team_id, "advisor.timeout", f"ask #{asked['id']} state={st}")
+    try_deliver(c, team, args.requester)
+
+
+def cmd_inbox(args):
+    c = db()
+    team = current_team(c, args)
+    if args.show:
+        m = c.execute("SELECT * FROM messages WHERE team_id=? AND id=?", (team["id"], args.show)).fetchone()
+        if not m:
+            raise FleetError("메시지 없음")
+        print(f"#{m['id']} {m['kind']} {m['sender']} → {m['recipient']} task={m['task_id']} [{m['status']}]\n{m['body']}")
+        return
+    who = args.agent or me()
+    rows = c.execute("SELECT * FROM messages WHERE team_id=? AND (recipient=? OR ?='all') ORDER BY id DESC LIMIT ?",
+                     (team["id"], who, who, args.n)).fetchall()
+    for m in reversed(rows):
+        print(f"#{m['id']:<4} {time.strftime('%H:%M:%S', time.localtime(m['created_at']))} {m['kind']:<6} "
+              f"{m['sender']:>10} → {m['recipient']:<10} [{m['status']}] {m['body'][:100].replace(chr(10), ' ')}")
+
+
+# ───────────────────────────── tasks ─────────────────────────────
+def task_row(c, tid, task_id):
+    t = c.execute("SELECT * FROM tasks WHERE team_id=? AND id=?", (tid, task_id)).fetchone()
+    if not t:
+        raise FleetError(f"{task_id}: 없는 작업")
+    return t
+
+
+def cmd_task(args):
+    c = db()
+    team = current_team(c, args)
+    tid = team["id"]
+    sub = args.task_cmd
+    if sub == "add":
+        files = [x.strip() for x in (args.files or "").split(",") if x.strip()]
+        deps = [x.strip() for x in (args.depends or "").split(",") if x.strip()]
+        spec = read_body(args.spec) if args.spec else ""
+        with tx(c):
+            n = c.execute("SELECT COUNT(*) FROM tasks WHERE team_id=?", (tid,)).fetchone()[0] + 1
+            task_id = f"T{n}"
+            for d in deps:
+                task_row(c, tid, d)
+            # 같은 파일을 동시에 수정하는 작업이 있으면 막는다
+            if files:
+                for t in c.execute("SELECT * FROM tasks WHERE team_id=? AND status IN ('assigned','in_progress')", (tid,)):
+                    overlap = set(files) & set(json.loads(t["files"] or "[]"))
+                    if overlap:
+                        raise FleetError(f"{t['id']}({t['assignee']})가 이미 {sorted(overlap)}를 수정 중이다. "
+                                         "끝난 뒤 할당하거나 git worktree로 분리한다.")
+            c.execute("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,0,NULL,?,?,?)",
+                      (tid, task_id, args.title, spec, None, "pending", json.dumps(deps), json.dumps(files),
+                       me(), now(), now()))
+            event(c, tid, "task.add", f"{task_id} {args.title}")
+        print(task_id)
+        if args.to:
+            args.task_id, args.agent = task_id, args.to
+            return assign(c, team, task_id, args.to)
+        return
+    if sub == "list":
+        rows = c.execute("SELECT * FROM tasks WHERE team_id=? ORDER BY CAST(SUBSTR(id,2) AS INT)", (tid,)).fetchall()
+        for t in rows:
+            if args.mine and t["assignee"] != me():
+                continue
+            print(f"{t['id']:<5} {t['status']:<12} {t['assignee'] or '-':<10} deps={','.join(json.loads(t['depends'] or '[]')) or '-':<8} {t['title']}")
+        return
+    t = task_row(c, tid, args.task_id)
+    if sub == "show":
+        print(json.dumps({k: t[k] for k in t.keys()}, ensure_ascii=False, indent=2))
+        return
+    if sub == "assign":
+        return assign(c, team, t["id"], args.agent)
+    if sub == "start":
+        with tx(c):
+            c.execute("UPDATE tasks SET status='in_progress', assignee=COALESCE(assignee,?), updated_at=? WHERE team_id=? AND id=?",
+                      (me(), now(), tid, t["id"]))
+            event(c, tid, "task.start", f"{t['id']} by {me()}")
+        print(f"{t['id']} in_progress")
+        return
+    if sub in ("done", "fail", "cancel"):
+        if t["status"] == "done" and sub == "done":
+            print(f"{t['id']}는 이미 완료됐다 (중복 완료 무시)")
+            return
+        summary = read_body(args.summary) if getattr(args, "summary", None) else ""
+        status = {"done": "done", "fail": "failed", "cancel": "cancelled"}[sub]
+        with tx(c):
+            c.execute("UPDATE tasks SET status=?, result=?, updated_at=? WHERE team_id=? AND id=?",
+                      (status, summary, now(), tid, t["id"]))
+            event(c, tid, f"task.{status}", f"{t['id']} by {me()}")
+            notify = None
+            if me() != "supervisor" and sub != "cancel":
+                notify = enqueue(c, team, me(), "supervisor",
+                                 f"Task {t['id']} ({t['title']}) is {status.upper()}.\n{summary}", "msg", t["id"])
+        if notify:
+            try_deliver(c, team, "supervisor")
+        print(f"{t['id']} {status}")
+        return
+
+
+def assign(c, team, task_id, agent_name):
+    tid = team["id"]
+    t = task_row(c, tid, task_id)
+    a = get_agent(c, tid, agent_name)
+    if t["status"] == "done":
+        raise FleetError(f"{task_id}는 이미 완료됐다. 재실행하려면 새 작업으로 만든다.")
+    if a["status"] not in ("running",):
+        raise FleetError(f"{agent_name}은(는) 작업을 받을 수 없다 (status={a['status']}).")
+    max_att = load_conf()["orchestration"]["maxTaskAttempts"]
+    if t["attempts"] >= max_att:
+        raise FleetError(f"{task_id}: 시도 {max_att}회 한도. 사용자에게 보고하거나 작업을 다시 설계한다.")
+    pending = [d for d in json.loads(t["depends"] or "[]") if task_row(c, tid, d)["status"] != "done"]
+    with tx(c):
+        c.execute("UPDATE tasks SET assignee=?, status='assigned', attempts=attempts+1, updated_at=? WHERE team_id=? AND id=?",
+                  (agent_name, now(), tid, task_id))
+        body = (f"New task {task_id}: {t['title']}\n{t['spec'] or ''}\n"
+                + (f"Files you own for this task: {', '.join(json.loads(t['files']))}\n" if json.loads(t['files'] or '[]') else "")
+                + (f"WAIT: depends on unfinished {pending}; do not start until they are done.\n" if pending else "")
+                + f"When you begin: fleet task start {task_id}. When finished: fleet task done {task_id} --summary \"<what changed, tests run, results>\" "
+                  f"(or fleet task fail {task_id} --summary \"<why>\").")
+        enqueue(c, team, me(), agent_name, body, "task", task_id)
+        event(c, tid, "task.assign", f"{task_id} -> {agent_name}")
+    print(f"{task_id} → {agent_name}: {try_deliver(c, team, agent_name)}")
+
+
+def release_tasks(c, team, name, why):
+    rows = c.execute("SELECT id,title FROM tasks WHERE team_id=? AND assignee=? AND status IN ('assigned','in_progress')",
+                     (team["id"], name)).fetchall()
+    if not rows:
+        return []
+    c.execute("UPDATE tasks SET status='pending', assignee=NULL, updated_at=? WHERE team_id=? AND assignee=? "
+              "AND status IN ('assigned','in_progress')", (now(), team["id"], name))
+    ids = [r["id"] for r in rows]
+    if name != "supervisor":
+        enqueue(c, team, "fleet", "supervisor",
+                f"{name} was {why}. Its unfinished tasks were returned to the queue as pending: "
+                + ", ".join(f"{r['id']} ({r['title']})" for r in rows)
+                + ". Reassign them with: fleet task assign <task> <worker>", "system")
+    event(c, team["id"], "task.released", f"{name} {ids}")
+    return ids
+
+
+# ───────────────────────────── team lifecycle ─────────────────────────────
+def start_team(c, args, project):
+    conf = load_conf()
+    root, pid, pname = project
+    sup_model = args.supervisor or conf["supervisor"]["model"]
+    wk_model = args.worker or conf["workers"]["model"]
+    n = args.workers if args.workers is not None else conf["workers"]["defaultCount"]
+    maxw = conf["workers"]["maxCount"]
+    if n > maxw:
+        raise FleetError(f"--workers {n} > 최대 {maxw} (workers.maxCount)")
+    adv = conf["advisor"]["enabled"] and not args.no_advisor
+    check_model(sup_model)
+    check_model(wk_model)
+    if adv and not shutil_which("claude"):
+        raise FleetError("claude CLI가 없다. --no-advisor로 시작하거나 brew install --cask claude-code")
+    ensure_server()
+    tid = new_team_id()
+    with tx(c):
+        c.execute("INSERT INTO teams VALUES(?,?,?,?,?,?,?,?,?,?,0,?,?)",
+                  (tid, pid, root, pname, None, "running", int(adv), sup_model, wk_model, maxw, now(), now()))
+        team = c.execute("SELECT * FROM teams WHERE id=?", (tid,)).fetchone()
+        register_agent(c, team, "supervisor", "opencode", "supervisor", sup_model)
+        if adv:
+            register_agent(c, team, "advisor", "claude", "advisor", conf["advisor"]["model"])
+        roles = conf["workers"]["defaultRoles"]
+        for i in range(n):
+            register_agent(c, team, f"worker-{i + 1:02d}", "opencode", roles[i] if i < len(roles) else "general", wk_model)
+        event(c, tid, "team.start", f"{root} sup={sup_model} worker={wk_model} n={n} advisor={adv}")
+    with team_lock(tid):
+        launch_all(c, team, [a["name"] for a in agents_of(c, tid)], resume_of=lambda a: False)
+    print(f"team {tid} started: supervisor + {'advisor + ' if adv else ''}{n} workers ({root})")
+    return c.execute("SELECT * FROM teams WHERE id=?", (tid,)).fetchone()
+
+
+def shutil_which(x):
+    from shutil import which
+    return which(x)
+
+
+def stop_agent(c, team, name, kill=False, why="stopped by user", user=True):
+    sync_sessions(c, team)
+    a = get_agent(c, team["id"], name)
+    if a["pane_id"]:
+        herdr("pane", "close", a["pane_id"], check=False)
+    n, left = reap(team["id"], name, grace=0.5 if kill else 2.0)
+    status = "killed" if kill else "stopped"
+    with tx(c):
+        c.execute("UPDATE agents SET status=?, user_stopped=?, pane_id=NULL, updated_at=? WHERE team_id=? AND name=?",
+                  (status, int(user), now(), team["id"], name))
+        released = release_tasks(c, team, name, why)
+        event(c, team["id"], f"agent.{status}", f"{name} leftover_procs={n} forced={left} released={released}")
+    if released:
+        try_deliver(c, team, "supervisor")
+    return n, released
+
+
+def cmd_stop(args):
+    c = db()
+    team = current_team(c, args)
+    tid = team["id"]
+    sync_sessions(c, team)
+    with team_lock(tid):
+        with tx(c):
+            c.execute("UPDATE teams SET status='stopped', stopped_by_user=1, updated_at=? WHERE id=?", (now(), tid))
+        ws = team["workspace_id"]
+        if workspace_exists(ws):
+            herdr("workspace", "close", ws, check=False)
+        n, left = reap(tid)
+        with tx(c):
+            c.execute("UPDATE agents SET status='stopped', pane_id=NULL, updated_at=? WHERE team_id=? AND status IN ('running','draining')",
+                      (now(), tid))
+            c.execute("UPDATE tasks SET status='interrupted', updated_at=? WHERE team_id=? AND status IN ('assigned','in_progress')",
+                      (now(), tid))
+            event(c, tid, "team.stop", f"workspace={ws} leftover_procs={n} forced={left}")
+    print(f"team {tid} stopped (workspace {ws} closed, leftover processes cleaned: {n}). 대화 기록·팀 상태는 보존됨. 재개: fleet resume")
+
+
+def cmd_resume(args, team=None):
+    c = db()
+    team = team or current_team(c, args)
+    tid = team["id"]
+    rec = load_conf()["recovery"]
+    ensure_server()
+    started = []
+    with team_lock(tid):
+        with tx(c):
+            c.execute("UPDATE teams SET status='running', stopped_by_user=0, updated_at=? WHERE id=?", (now(), tid))
+            event(c, tid, "team.resume", "")
+        team = c.execute("SELECT * FROM teams WHERE id=?", (tid,)).fetchone()
+        live = herdr_agents()
+        todo = []
+        for a in agents_of(c, tid):
+            if a["user_stopped"] or a["status"] in ("killed",) or (a["status"] == "stopped" and a["user_stopped"]):
+                continue  # 사용자가 일부러 끈 에이전트는 되살리지 않는다
+            if a["name"] == "advisor" and not team["advisor_enabled"]:
+                continue
+            if a["hname"] in live:
+                continue
+            todo.append(a["name"])
+        started = launch_all(c, team, todo,
+                             resume_of=lambda a: (a["status"] != "new") and rec["restoreSessions"])
+        interrupted = c.execute("SELECT id,title,assignee FROM tasks WHERE team_id=? AND status='interrupted'", (tid,)).fetchall()
+        if interrupted:
+            with tx(c):
+                if rec["resumeInterruptedTasks"]:
+                    c.execute("UPDATE tasks SET status='assigned' WHERE team_id=? AND status='interrupted'", (tid,))
+                enqueue(c, team, "fleet", "supervisor",
+                        "Team was resumed. Tasks interrupted by the stop: "
+                        + ", ".join(f"{t['id']} ({t['title']}, was {t['assignee']})" for t in interrupted)
+                        + (". They were re-assigned to the same workers." if rec["resumeInterruptedTasks"] else
+                           ". They are NOT auto-restarted. Check the actual repo state (git status/diff) and decide: "
+                           "fleet task assign <task> <worker> or fleet task cancel <task>."), "system")
+    if interrupted:
+        try_deliver(c, team, "supervisor")
+    print(f"team {tid} resumed: {', '.join(started) if started else '(모두 이미 실행 중)'}")
+    return team
+
+
+# ───────────────────────────── worker management ─────────────────────────────
+def alive_workers(c, tid):
+    return [a for a in agents_of(c, tid, alive_only=True) if a["name"].startswith("worker-") and a["status"] == "running"]
+
+
+def add_workers(c, team, count, model=None, role=None):
+    conf = load_conf()
+    model = model or team["worker_model"]
+    check_model(model)
+    names = []
+    with team_lock(team["id"]):
+        n_alive = len(alive_workers(c, team["id"]))
+        if n_alive + count > team["max_workers"]:
+            raise FleetError(f"최대 Worker 수 {team['max_workers']} 초과 (현재 {n_alive}). workers.maxCount를 늘리거나 줄여서 요청.")
+        for _ in range(count):
+            with tx(c):
+                name = next_worker_name(c, team["id"])
+                register_agent(c, team, name, "opencode", role or "general", model)
+            launch(c, team, name, resume=False)
+            names.append(name)
+        with tx(c):
+            if me() != "supervisor":
+                enqueue(c, team, "fleet", "supervisor",
+                        f"New workers joined and are idle: {', '.join(names)} (model {model}, role {role or 'general'}). "
+                        "They are available for task assignment (fleet worker list).", "system")
+            event(c, team["id"], "worker.add", f"{names} model={model} role={role}")
+    if me() != "supervisor":
+        try_deliver(c, team, "supervisor")
+    return names
+
+
+def cmd_worker(args):
+    c = db()
+    team = current_team(c, args)
+    tid = team["id"]
+    sub = args.worker_cmd
+    if sub == "list":
+        live = herdr_agents()
+        tasks = {}
+        for t in c.execute("SELECT id,assignee FROM tasks WHERE team_id=? AND status IN ('assigned','in_progress')", (tid,)):
+            tasks.setdefault(t["assignee"], []).append(t["id"])
+        print(f"{'ID':<10} {'STATUS':<9} {'STATE':<8} {'ROLE':<15} {'MODEL':<45} TASKS")
+        for a in agents_of(c, tid):
+            if not a["name"].startswith("worker-"):
+                continue
+            st = live.get(a["hname"], {}).get("agent_status", "-")
+            print(f"{a['name']:<10} {a['status']:<9} {st:<8} {a['role'] or '-':<15} {a['model']:<45} {','.join(tasks.get(a['name'], [])) or '-'}")
+        return
+    if sub == "add":
+        names = add_workers(c, team, args.count or 1, args.model, args.role)
+        print("added: " + ", ".join(names))
+        return
+    if sub == "focus":
+        a = get_agent(c, tid, args.id)
+        herdr("agent", "focus", a["hname"])
+        print(f"{args.id} focused")
+        return
+    a = get_agent(c, tid, args.id)
+    if sub == "stop":
+        st = agent_state(team, a)
+        if st in IDLE or st is None:
+            n, rel = stop_agent(c, team, a["name"], why="stopped by user")
+            print(f"{a['name']} stopped (processes cleaned: {n}, tasks returned: {rel or '-'})")
+        else:
+            with tx(c):
+                c.execute("UPDATE agents SET status='draining', user_stopped=1, updated_at=? WHERE team_id=? AND name=?",
+                          (now(), tid, a["name"]))
+                event(c, tid, "agent.draining", a["name"])
+            spawn_helper(tid, a["name"], "_drain", tid, a["name"])
+            print(f"{a['name']} is {st}: 현재 턴이 끝나면 종료한다 (즉시 종료: fleet worker kill {a['name']})")
+        return
+    if sub == "kill":
+        n, rel = stop_agent(c, team, a["name"], kill=True, why="killed by user")
+        print(f"{a['name']} killed (processes cleaned: {n}, tasks returned: {rel or '-'})")
+        return
+    if sub in ("restart", "resume"):
+        if sub == "restart" and a["hname"] in herdr_agents():
+            if a["pane_id"]:
+                herdr("pane", "close", a["pane_id"], check=False)
+            reap(tid, a["name"])
+        elif sub == "resume" and a["hname"] in herdr_agents():
+            print(f"{a['name']}은(는) 이미 실행 중")
+            return
+        if len(alive_workers(c, tid)) >= team["max_workers"] and a["status"] not in ("running", "draining"):
+            raise FleetError(f"최대 Worker 수 {team['max_workers']} 도달")
+        with team_lock(tid):
+            launch(c, team, a["name"], resume=(a["status"] != "new"))
+        print(f"{a['name']} {sub}ed (session {a['session_id']})")
+        return
+
+
+def cmd_drain(args):
+    """(내부) 실행 중인 Worker가 현재 턴을 끝내면 종료한다."""
+    c = db()
+    team = c.execute("SELECT * FROM teams WHERE id=?", (args.team_id,)).fetchone()
+    a = get_agent(c, args.team_id, args.name)
+    herdr("agent", "wait", a["hname"], "--until", "idle", "--until", "done", "--timeout", "3600000",
+          check=False, timeout=3700)
+    a = get_agent(c, args.team_id, args.name)
+    if a["status"] == "draining":
+        stop_agent(c, team, a["name"], why="stopped by user after finishing its turn")
+
+
+def cmd_scale(args):
+    c = db()
+    team = current_team(c, args)
+    tid = team["id"]
+    alive = alive_workers(c, tid)
+    if args.n > team["max_workers"]:
+        raise FleetError(f"최대 Worker 수 {team['max_workers']} 초과")
+    if args.n > len(alive):
+        names = add_workers(c, team, args.n - len(alive))
+        print(f"scaled up {len(alive)} → {args.n}: +{', '.join(names)}")
+        return
+    if args.n == len(alive):
+        print(f"already {args.n} workers")
+        return
+    live = herdr_agents()
+    busy = {t["assignee"] for t in c.execute(
+        "SELECT assignee FROM tasks WHERE team_id=? AND status IN ('assigned','in_progress')", (tid,))}
+
+    def rank(a):  # 유휴·작업 없는 Worker부터, 그다음 최근에 만든 순
+        st = live.get(a["hname"], {}).get("agent_status")
+        return (st in IDLE and a["name"] not in busy, st in IDLE, a["seq"])
+    victims = sorted(alive, key=rank, reverse=True)[: len(alive) - args.n]
+    for a in victims:
+        args2 = argparse.Namespace(worker_cmd="stop", id=a["name"], team=tid)
+        cmd_worker(args2)
+    print(f"scaled down {len(alive)} → {args.n}: {', '.join(v['name'] for v in victims)}")
+
+
+# ───────────────────────────── user commands ─────────────────────────────
+def attach(team):
+    ws = team["workspace_id"]
+    herdr("workspace", "focus", ws, check=False)
+    sup = c_get_agent_h(team, "supervisor")
+    if sup:
+        herdr("agent", "focus", sup, check=False)
+    if os.environ.get("HERDR_ENV") == "1":
+        print(f"team {team['id']} workspace {ws}로 이동했다")
+        return
+    env = {k: v for k, v in os.environ.items() if not k.startswith("FLEET_")}
+    os.execvpe("herdr", ["herdr"], env)
+
+
+def c_get_agent_h(team, name):
+    r = db().execute("SELECT hname FROM agents WHERE team_id=? AND name=?", (team["id"], name)).fetchone()
+    return r["hname"] if r else None
+
+
+def sync_sessions(c, team):
+    """pane 안에서 /clear·/new 등으로 대화 세션이 바뀌었으면 DB를 실제 세션으로 맞춘다(옛 ID는 이벤트로 남김)."""
+    if not server_running():
+        return []
+    live = herdr_agents()
+    changed = []
+    for a in agents_of(c, team["id"], alive_only=True):
+        sid = ((live.get(a["hname"]) or {}).get("agent_session") or {}).get("value")
+        if sid and sid != a["session_id"]:
+            with tx(c):
+                c.execute("UPDATE agents SET session_id=?, updated_at=? WHERE team_id=? AND name=?",
+                          (sid, now(), team["id"], a["name"]))
+                event(c, team["id"], "agent.session", f"{a['name']} session={sid} old={a['session_id']}")
+            changed.append(a["name"])
+    return changed
+
+
+def known_sessions(c, team_id, name):
+    """이 에이전트가 지금까지 쓴 모든 세션 ID (현재 + 이벤트 기록)."""
+    ids = {get_agent(c, team_id, name)["session_id"]}
+    for e in c.execute("SELECT detail FROM events WHERE team_id=? AND kind IN ('agent.start','agent.session') "
+                       "AND detail LIKE ?", (team_id, name + " %")):
+        ids.update(re.findall(r"(?:session|old)=(\S+)", e["detail"]))
+    return {i for i in ids if i and i != "None"}
+
+
+def purge_sessions(team, a, ids):
+    """대화 기록을 디스크에서 지운다. OpenCode는 fleet 전용 DB에서, Claude는 그 세션 ID 파일만."""
+    import shutil
+    n = 0
+    for sid in ids:
+        if a["kind"] == "opencode":
+            p = subprocess.run(["opencode", "session", "delete", "--standalone", sid], capture_output=True, text=True,
+                               cwd=team["project_root"] if Path(team["project_root"]).is_dir() else str(HOME),
+                               env={**os.environ, **ENV_BASE}, timeout=120)
+            n += p.returncode == 0
+        else:
+            for f in (HOME / ".claude/projects").glob(f"*/{sid}*"):
+                if f.name.split(".")[0] != sid:
+                    continue
+                parent = f.parent
+                shutil.rmtree(f) if f.is_dir() else f.unlink()
+                n += 1
+                try:
+                    parent.rmdir()
+                except OSError:
+                    pass
+    return n
+
+
+def kill_in_place(team, a):
+    """pane(셸)은 남기고 에이전트 프로세스만 끝낸다. 배치를 유지한 채 같은 자리에서 다시 띄우기 위해."""
+    shells = re.compile(r"^-?(\S*/)?(zsh|bash|sh|fish|login)(\s|$)")
+    for pid, cmd in tagged_procs(team["id"], a["name"]):
+        if shells.match(cmd):
+            continue
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    for _ in range(50):
+        if a["hname"] not in herdr_agents():
+            return True
+        time.sleep(0.2)
+    for pid, cmd in tagged_procs(team["id"], a["name"]):
+        if not shells.match(cmd):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    time.sleep(1)
+    return a["hname"] not in herdr_agents()
+
+
+def cmd_reset(args):
+    """에이전트의 대화를 완전히 잊게 한다: 지금까지의 대화 기록 삭제 + 같은 pane에서 새 세션으로 재시작."""
+    c = db()
+    team = current_team(c, args)
+    sync_sessions(c, team)
+    a = get_agent(c, team["id"], args.agent)
+    ids = known_sessions(c, team["id"], a["name"])
+    if not args.yes:
+        if not sys.stdin.isatty():
+            raise FleetError("되돌릴 수 없다. 확인하려면 --yes를 붙인다.")
+        if input(f"{a['name']}의 대화 기록 {len(ids)}개를 지우고 새 대화로 다시 시작한다. 되돌릴 수 없다. 계속? [y/N] ").strip().lower() != "y":
+            print("취소")
+            return
+    with team_lock(team["id"]):
+        pane = a["pane_id"] if a["pane_id"] in herdr_panes(team["workspace_id"]) else None
+        alive = a["hname"] in herdr_agents()
+        if alive and pane:
+            kill_in_place(team, a)
+        elif alive:
+            stop_agent(c, team, a["name"], why="reset", user=False)
+            pane = None
+        purged = purge_sessions(team, a, ids)
+        new_sid = new_session_id() if a["kind"] == "opencode" else str(uuid.uuid4())
+        with tx(c):
+            c.execute("UPDATE agents SET session_id=?, status='new', updated_at=? WHERE team_id=? AND name=?",
+                      (new_sid, now(), team["id"], a["name"]))
+            # 지운 세션은 기록에서도 빼서 나중에 되살리지 않게 한다
+            c.execute("DELETE FROM events WHERE team_id=? AND kind IN ('agent.start','agent.session') AND detail LIKE ?",
+                      (team["id"], a["name"] + " %"))
+            event(c, team["id"], "agent.reset", f"{a['name']} purged={purged} new_session={new_sid}")
+        team = c.execute("SELECT * FROM teams WHERE id=?", (team["id"],)).fetchone()
+        a = get_agent(c, team["id"], a["name"])
+        if pane:
+            instr = write_instructions(team, a)
+            herdr("agent", "start", a["hname"], "--kind", a["kind"], "--pane", pane, "--timeout", "60000", "--",
+                  *launch_argv(team, a, False, instr), timeout=90)
+            with tx(c):
+                c.execute("UPDATE agents SET status='running', pane_id=?, updated_at=? WHERE team_id=? AND name=?",
+                          (pane, now(), team["id"], a["name"]))
+                event(c, team["id"], "agent.start", f"{a['name']} pane={pane} resume=False session={new_sid}")
+        elif team["status"] == "running":
+            launch(c, team, a["name"], resume=False)
+    print(f"{a['name']} reset: 이전 대화 {purged}개 삭제, 새 세션 {new_sid}로 시작")
+
+
+def reconcile(c, team):
+    """DB와 herdr 실제 상태를 맞춘다. 사라진 에이전트는 'lost'로 표시(자동 재실행하지 않음)."""
+    if not server_running():
+        return []
+    sync_sessions(c, team)
+    live = herdr_agents()
+    lost = []
+    with tx(c):
+        for a in agents_of(c, team["id"], alive_only=True):
+            if a["hname"] not in live:
+                c.execute("UPDATE agents SET status='lost', pane_id=NULL, updated_at=? WHERE team_id=? AND name=?",
+                          (now(), team["id"], a["name"]))
+                lost.append(a["name"])
+        if lost:
+            event(c, team["id"], "agent.lost", ",".join(lost))
+    return lost
+
+
+def cmd_default(args):
+    c = db()
+    project = project_of(os.getcwd())
+    t = current_team(c, args, need=False, project=project)
+    if t and t["status"] == "running":
+        ensure_server()
+        if workspace_exists(t["workspace_id"]):
+            lost = reconcile(c, t)
+            if lost:
+                print(f"주의: 사라진 에이전트 {lost}. 되살리려면 fleet resume", file=sys.stderr)
+            return attach(t)
+        print(f"team {t['id']}의 herdr workspace가 없다 (herdr 서버 재시작/재부팅). 저장된 상태로 복원한다.")
+        with tx(c):
+            c.execute("UPDATE agents SET status='lost' WHERE team_id=? AND status IN ('running','draining')", (t["id"],))
+            c.execute("UPDATE tasks SET status='interrupted' WHERE team_id=? AND status IN ('assigned','in_progress')", (t["id"],))
+        return attach(cmd_resume(args, t))
+    if t and t["status"] in ("stopped", "interrupted"):
+        if not sys.stdin.isatty():
+            raise FleetError(f"저장된 팀 {t['id']}가 있다. fleet resume 또는 fleet start 중 하나를 직접 실행한다.")
+        ans = input(f"저장된 팀 {t['id']} ({time.strftime('%m-%d %H:%M', time.localtime(t['updated_at']))}, "
+                    f"{t['status']})이 있다. [r]esume / [n]ew / [q]uit? ").strip().lower()
+        if ans.startswith("r"):
+            return attach(cmd_resume(args, t))
+        if not ans.startswith("n"):
+            return
+    args.supervisor = args.worker = args.workers = None
+    args.no_advisor = False
+    return attach(start_team(c, args, project))
+
+
+def cmd_start(args):
+    c = db()
+    project = project_of(os.getcwd())
+    t = current_team(c, args, need=False, project=project)
+    if t and t["status"] == "running" and workspace_exists(t["workspace_id"]):
+        raise FleetError(f"이 프로젝트에 실행 중인 팀 {t['id']}가 있다 (중복 생성 방지). fleet attach 또는 fleet stop 후 시작.")
+    team = start_team(c, args, project)
+    if not args.no_attach:
+        attach(team)
+
+
+def cmd_attach(args):
+    c = db()
+    t = current_team(c, args)
+    if t["status"] != "running":
+        raise FleetError(f"team {t['id']}는 {t['status']} 상태다. fleet resume")
+    ensure_server()
+    attach(t)
+
+
+def cmd_detach(args):
+    """herdr 클라이언트(화면)만 종료한다. 서버와 에이전트는 계속 실행된다. (단축키: Ctrl+B Q)"""
+    p = subprocess.run(["ps", "-ax", "-o", "pid=,command="], capture_output=True, text=True)
+    n = 0
+    for line in p.stdout.splitlines():
+        pid_s, _, cmd = line.strip().partition(" ")
+        argv = cmd.split()
+        if argv and argv[0].endswith("herdr") and (len(argv) == 1 or argv[1:3] == ["session", "attach"]):
+            os.kill(int(pid_s), signal.SIGTERM)
+            n += 1
+    print(f"herdr 화면 연결 {n}개를 해제했다. 다시 연결: fleet attach" if n else "연결된 herdr 화면이 없다")
+
+
+def cmd_status(args):
+    c = db()
+    t = current_team(c, args)
+    sync_sessions(c, t)
+    live = herdr_agents() if server_running() else {}
+    print(f"team {t['id']}  [{t['status']}]  project {t['project_root']}  workspace {t['workspace_id']}")
+    print(f"  supervisor model {t['supervisor_model']} | worker model {t['worker_model']} | advisor {'on' if t['advisor_enabled'] else 'off'} | max workers {t['max_workers']}")
+    print(f"\n  {'AGENT':<11} {'KIND':<9} {'STATUS':<9} {'STATE':<8} {'ROLE':<15} {'PANE':<9} SESSION")
+    for a in agents_of(c, t["id"]):
+        st = live.get(a["hname"], {}).get("agent_status", "-")
+        print(f"  {a['name']:<11} {a['kind']:<9} {a['status']:<9} {st:<8} {(a['role'] or '-'):<15} {(a['pane_id'] or '-'):<9} {a['session_id']}")
+    counts = c.execute("SELECT status, COUNT(*) n FROM tasks WHERE team_id=? GROUP BY status", (t["id"],)).fetchall()
+    q = c.execute("SELECT recipient, COUNT(*) n FROM messages WHERE team_id=? AND status='queued' GROUP BY recipient", (t["id"],)).fetchall()
+    print("\n  tasks: " + (", ".join(f"{r['status']}={r['n']}" for r in counts) or "none"))
+    print("  queued messages: " + (", ".join(f"{r['recipient']}={r['n']}" for r in q) or "none"))
+    if args.json:
+        print(json.dumps({"team": dict(t), "agents": [dict(a) for a in agents_of(c, t["id"])]}, ensure_ascii=False))
+
+
+def cmd_whoami(args):
+    c = db()
+    t = current_team(c, args)
+    print(f"{me()} in team {t['id']} ({t['project_root']})")
+
+
+def cmd_list(args):
+    c = db()
+    live = herdr_agents() if server_running() else {}
+    for t in c.execute("SELECT * FROM teams ORDER BY updated_at DESC"):
+        ags = agents_of(c, t["id"])
+        up = sum(1 for a in ags if a["hname"] in live)
+        print(f"{t['id']}  {t['status']:<11} {up}/{len(ags)} live  {time.strftime('%m-%d %H:%M', time.localtime(t['updated_at']))}  {t['project_root']}")
+
+
+def cmd_logs(args):
+    c = db()
+    t = current_team(c, args)
+    last = 0
+    rows = c.execute("SELECT * FROM events WHERE team_id=? ORDER BY id DESC LIMIT ?", (t["id"], args.n)).fetchall()
+    for e in reversed(rows):
+        print(f"{time.strftime('%m-%d %H:%M:%S', time.localtime(e['ts']))} {e['kind']:<16} {e['detail']}")
+        last = e["id"]
+    while args.follow:
+        time.sleep(1)
+        for e in c.execute("SELECT * FROM events WHERE team_id=? AND id>? ORDER BY id", (t["id"], last)):
+            print(f"{time.strftime('%m-%d %H:%M:%S', time.localtime(e['ts']))} {e['kind']:<16} {e['detail']}")
+            last = e["id"]
+
+
+def cmd_config(args):
+    if args.action == "show" or args.action is None and not sys.stdin.isatty():
+        print(CONF_FILE.read_text())
+        return
+    if args.action == "set":
+        conf = json.loads(CONF_FILE.read_text())
+        sec, _, key = args.key.partition(".")
+        val = args.value
+        try:
+            val = json.loads(val)
+        except json.JSONDecodeError:
+            pass
+        if key.endswith("model") or key == "model":
+            check_model(val) if sec != "advisor" else None
+        conf.setdefault(sec, {})[key] = val
+        CONF_FILE.write_text(json.dumps(conf, indent=2, ensure_ascii=False) + "\n")
+        print(f"{args.key} = {json.dumps(val)}  (새로 시작하는 팀/에이전트부터 적용)")
+        return
+    editor = os.environ.get("EDITOR", "vi")
+    subprocess.call([editor, str(CONF_FILE)])
+    json.loads(CONF_FILE.read_text())
+    print("config ok")
+
+
+def cmd_doctor(args):
+    ok = True
+
+    def chk(name, cond, detail=""):
+        nonlocal ok
+        ok &= bool(cond)
+        print(f"  {'OK ' if cond else 'NG '} {name}{(' — ' + detail) if detail else ''}")
+
+    def ver(cmd):
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        return (p.stdout or p.stderr).strip().splitlines()[0] if p.returncode == 0 else None
+    print("binaries")
+    for b, cmd in (("herdr", ["herdr", "--version"]), ("opencode", ["opencode", "--version"]),
+                   ("claude", ["claude", "--version"])):
+        v = shutil_which(b) and ver(cmd)
+        chk(b, v, v or "없음")
+    chk("fleet on PATH", shutil_which("fleet"), shutil_which("fleet") or "~/.local/bin을 PATH에 추가")
+    print("herdr")
+    chk("server", server_running(), "running" if server_running() else "꺼져 있음 (fleet이 필요할 때 시작)")
+    p = subprocess.run(["herdr", "integration", "status"], capture_output=True, text=True)
+    for k in ("opencode", "claude"):
+        line = next((l for l in p.stdout.splitlines() if l.startswith(k + ":")), "")
+        chk(f"integration {k}", "current" in line, line.split(":", 1)[-1].strip())
+    print("opencode")
+    ms = opencode_models()
+    conf = load_conf()
+    chk("models registered", ms, ", ".join(sorted(ms)))
+    for role, m in (("supervisor", conf["supervisor"]["model"]), ("workers", conf["workers"]["model"])):
+        chk(f"{role} model", m and m.split("#")[0] in ms, m)
+    try:
+        oc = (HOME / ".config/opencode/opencode.jsonc").read_text()
+        chk("external provider deny policy", '"provider.use", "resource": "*", "effect": "deny"' in oc)
+        for url in sorted(set(re.findall(r'"baseURL":\s*"([^"]+)"', oc))):
+            p = subprocess.run(["curl", "-s", "-m", "5", "-o", "/dev/null", "-w", "%{http_code}", url.rstrip("/") + "/models"],
+                               capture_output=True, text=True)
+            chk(f"endpoint {url}", p.stdout == "200", f"HTTP {p.stdout}")
+    except FileNotFoundError:
+        chk("opencode.jsonc", False, "없음")
+    for f in ("agents/fleet-supervisor.md", "agents/fleet-worker.md", "skills/fleet/SKILL.md"):
+        chk(f, (HOME / ".config/opencode" / f).exists())
+    print("claude (advisor)")
+    p = subprocess.run(["claude", "auth", "status"], capture_output=True, text=True)
+    try:
+        chk("logged in", json.loads(p.stdout).get("loggedIn"))
+    except Exception:
+        chk("logged in", False, p.stderr[:100])
+    print("state")
+    c = db()
+    chk("db", DB_PATH.exists(), str(DB_PATH))
+    for t in c.execute("SELECT * FROM teams WHERE status='running'"):
+        orphan = tagged_procs(t["id"])
+        print(f"  ..  team {t['id']} tagged processes: {len(orphan)}")
+    for t in c.execute("SELECT * FROM teams WHERE status!='running'"):
+        orphan = tagged_procs(t["id"])
+        chk(f"no leftover processes for stopped team {t['id']}", not orphan, str([p for p, _ in orphan]))
+    sys.exit(0 if ok else 1)
+
+
+def cmd_delete(args):
+    """팀을 끄고 기록·대화 세션까지 지운다. 되돌릴 수 없다."""
+    c = db()
+    t = current_team(c, args)
+    tid = t["id"]
+    sync_sessions(c, t)
+    ags = agents_of(c, tid)
+    all_ids = {a["name"]: known_sessions(c, tid, a["name"]) for a in ags}
+    if not args.yes:
+        if not sys.stdin.isatty():
+            raise FleetError("삭제는 되돌릴 수 없다. 확인하려면 --yes를 붙인다.")
+        ans = input(f"팀 {tid} ({t['project_root']}, 에이전트 {len(ags)}개)의 상태·작업·메시지와 "
+                    "OpenCode/Claude 대화 기록을 모두 지운다. 되돌릴 수 없다. 계속? [y/N] ").strip().lower()
+        if ans != "y":
+            print("취소")
+            return
+    # 1) 실행 중이면 끈다
+    ws = t["workspace_id"]
+    if server_running() and workspace_exists(ws):
+        herdr("workspace", "close", ws, check=False)
+    with tx(c):
+        c.execute("UPDATE teams SET status='deleting', updated_at=? WHERE id=?", (now(), tid))
+    n, _ = reap(tid)
+    # 2) 대화 기록 삭제: 지금 세션 + /clear 등으로 갈라졌던 과거 세션까지
+    oc_n = sum(purge_sessions(t, a, all_ids[a["name"]]) for a in ags if a["kind"] == "opencode")
+    cl = sum(purge_sessions(t, a, all_ids[a["name"]]) for a in ags if a["kind"] == "claude")
+    oc_fail = []
+    # 4) fleet 기록과 팀 폴더
+    with tx(c):
+        for tbl in ("messages", "tasks", "agents", "events"):
+            c.execute(f"DELETE FROM {tbl} WHERE team_id=?", (tid,))
+        c.execute("DELETE FROM teams WHERE id=?", (tid,))
+    import shutil
+    shutil.rmtree(DATA / "teams" / tid, ignore_errors=True)
+    log(f"{tid} team.deleted procs={n} claude_files={cl} opencode_fail={oc_fail}")
+    print(f"team {tid} deleted: 프로세스 정리 {n}, OpenCode 세션 {oc_n}개, "
+          f"Claude 기록 {cl}개 삭제" + (f"\n  OpenCode 세션 삭제 실패: {oc_fail}" if oc_fail else ""))
+
+
+HELP = """fleet — herdr + OpenCode(Supervisor/Workers) + Claude Code(Advisor) 팀
+
+  fleet                      현재 프로젝트 팀에 재접속 / 저장된 팀 복원 / 새로 시작
+  fleet start [--supervisor M] [--worker M] [--workers N] [--no-advisor] [--no-attach]
+  fleet status | attach | detach | stop | resume | list | logs [-f] | doctor
+  fleet config [show | set <section.key> <value>]     (예: fleet config set supervisor.model vllm-deepseek/deepseek-v4.1-flash)
+  fleet delete [--yes]       팀을 끄고 기록·대화 세션까지 삭제 (되돌릴 수 없음)
+  fleet reset <agent> [--yes]  그 에이전트의 대화 기록을 모두 지우고 같은 자리에서 새 대화로 재시작 (예: fleet reset advisor)
+  fleet scale N
+  fleet worker list | add [N] [--model M] [--role R] | stop ID | kill ID | restart ID | resume ID | focus ID
+에이전트 간 통신 (에이전트 pane 안에서 사용):
+  fleet send <agent> "<msg>" [--task T]      (본문 대신 - 를 주면 stdin)
+  fleet ask "<question>" [--task T] [--followup]  → Claude Advisor
+  fleet task add "<title>" [--spec ..] [--to W] [--depends T1,T2] [--files a,b]
+  fleet task list [--mine] | show T | assign T W | start T | done T --summary .. | fail T --summary .. | cancel T
+  fleet inbox [-n N] [--show ID] | whoami
+가이드: ~/.config/fleet/README.md"""
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="fleet", add_help=False)
+    ap.add_argument("--team")
+    sp = ap.add_subparsers(dest="cmd")
+    s = sp.add_parser("start")
+    s.add_argument("--supervisor"); s.add_argument("--worker"); s.add_argument("--workers", type=int)
+    s.add_argument("--no-advisor", action="store_true"); s.add_argument("--no-attach", action="store_true")
+    for n in ("attach", "detach", "stop", "resume", "list", "doctor", "whoami", "help"):
+        sp.add_parser(n)
+    s = sp.add_parser("status"); s.add_argument("--json", action="store_true")
+    s = sp.add_parser("logs"); s.add_argument("-n", type=int, default=50); s.add_argument("-f", "--follow", action="store_true")
+    s = sp.add_parser("config"); s.add_argument("action", nargs="?", choices=["show", "set", "edit"])
+    s.add_argument("key", nargs="?"); s.add_argument("value", nargs="?")
+    s = sp.add_parser("delete"); s.add_argument("--yes", action="store_true")
+    s = sp.add_parser("reset"); s.add_argument("agent"); s.add_argument("--yes", action="store_true")
+    s = sp.add_parser("scale"); s.add_argument("n", type=int)
+    w = sp.add_parser("worker").add_subparsers(dest="worker_cmd")
+    w.add_parser("list")
+    x = w.add_parser("add"); x.add_argument("count", nargs="?", type=int); x.add_argument("--model"); x.add_argument("--role")
+    for n in ("stop", "kill", "restart", "resume", "focus"):
+        w.add_parser(n).add_argument("id")
+    s = sp.add_parser("send"); s.add_argument("to"); s.add_argument("message", nargs="?", default="-"); s.add_argument("--task")
+    s = sp.add_parser("ask"); s.add_argument("message", nargs="?", default="-"); s.add_argument("--task")
+    s.add_argument("--followup", action="store_true")
+    s = sp.add_parser("inbox"); s.add_argument("-n", type=int, default=20); s.add_argument("--show", type=int)
+    s.add_argument("--agent")
+    t = sp.add_parser("task").add_subparsers(dest="task_cmd")
+    x = t.add_parser("add"); x.add_argument("title"); x.add_argument("--spec"); x.add_argument("--to")
+    x.add_argument("--depends"); x.add_argument("--files")
+    x = t.add_parser("list"); x.add_argument("--mine", action="store_true")
+    for n in ("show", "start", "cancel"):
+        t.add_parser(n).add_argument("task_id")
+    for n in ("done", "fail"):
+        x = t.add_parser(n); x.add_argument("task_id"); x.add_argument("--summary")
+    x = t.add_parser("assign"); x.add_argument("task_id"); x.add_argument("agent")
+    for n in ("_deliver", "_drain"):
+        x = sp.add_parser(n); x.add_argument("team_id"); x.add_argument("name")
+    x = sp.add_parser("_watch_ask"); x.add_argument("team_id"); x.add_argument("mid"); x.add_argument("requester")
+    if any(a in ("-h", "--help") for a in sys.argv[1:2]):
+        print(HELP); return
+    args = ap.parse_args()
+    table = {None: cmd_default, "start": cmd_start, "status": cmd_status, "attach": cmd_attach, "detach": cmd_detach,
+             "stop": cmd_stop, "resume": lambda a: cmd_resume(a), "list": cmd_list, "config": cmd_config,
+             "logs": cmd_logs, "doctor": cmd_doctor, "help": lambda a: print(HELP), "scale": cmd_scale,
+             "worker": cmd_worker, "send": cmd_send, "ask": cmd_ask, "inbox": cmd_inbox, "task": cmd_task,
+             "whoami": cmd_whoami, "delete": cmd_delete, "reset": cmd_reset, "_deliver": cmd_deliver, "_drain": cmd_drain, "_watch_ask": cmd_watch_ask}
+    try:
+        if args.cmd == "worker" and not args.worker_cmd:
+            args.worker_cmd = "list"
+        if args.cmd == "task" and not args.task_cmd:
+            args.task_cmd = "list"; args.mine = False
+        table[args.cmd](args)
+    except FleetError as e:
+        die(str(e))
+    except KeyboardInterrupt:
+        sys.exit(130)
+
+
+if __name__ == "__main__":
+    main()
