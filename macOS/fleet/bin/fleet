@@ -174,11 +174,41 @@ def ensure_server():
 
 
 def herdr_agents():
-    """herdr에 살아 있는 에이전트 {hname: info}"""
+    """herdr에 살아 있는 에이전트 {hname: info}
+
+    herdr는 pane 안의 에이전트 프로그램이 끝나면 붙여 둔 이름을 지운다. 그래서 fleet 밖에서
+    같은 pane에 다시 켠 에이전트(예: 셸에서 opencode를 다시 실행)는 이름 없이 보인다.
+    fleet이 기록해 둔 pane에 같은 종류의 이름 없는 에이전트가 있으면 이름을 다시 붙여 찾는다."""
     r = herdr("agent", "list", check=False)
     if not isinstance(r, dict):
         return {}
-    return {a.get("name"): a for a in r.get("result", {}).get("agents", []) if a.get("name")}
+    agents = r.get("result", {}).get("agents", [])
+    named = {a.get("name"): a for a in agents if a.get("name")}
+    unnamed = {a.get("pane_id"): a for a in agents if not a.get("name") and a.get("pane_id")}
+    if unnamed:
+        try:
+            named.update(_reattach_names(unnamed, named))
+        except Exception as e:  # 이름 복구 실패는 조회 자체를 막지 않는다
+            log(f"이름 복구 실패: {e}")
+    return named
+
+
+def _reattach_names(unnamed, named):
+    c = db()
+    out = {}
+    rows = c.execute("SELECT * FROM agents WHERE status IN ('running','draining') AND pane_id IS NOT NULL").fetchall()
+    for a in rows:
+        u = unnamed.get(a["pane_id"])
+        if not u or a["hname"] in named or u.get("agent") != a["kind"]:
+            continue
+        if herdr("agent", "rename", a["pane_id"], a["hname"], check=False) is None:
+            continue
+        u = dict(u, name=a["hname"])
+        out[a["hname"]] = u
+        sid = (u.get("agent_session") or {}).get("value")
+        event(c, a["team_id"], "agent.renamed",
+              f"{a['name']} pane={a['pane_id']}: fleet 밖에서 다시 켜져 이름이 사라진 것을 다시 붙임 session={sid}")
+    return out
 
 
 def herdr_panes(ws):
@@ -672,6 +702,9 @@ def try_deliver(c, team, name, spawn=True):
             event(c, team["id"], "msg.delivered", f"{name} ids={ids}")
             return "delivered"
     if st is None:
+        # 이름으로도 pane으로도 못 찾음: 에이전트가 꺼져 있다. 큐에 남기고 그 사실을 남긴다.
+        if spawn:
+            event(c, team["id"], "msg.held", f"{name}: herdr에서 에이전트를 찾지 못해 대기 (fleet resume 또는 worker resume 후 배달)")
         return "held"
     if spawn:
         spawn_helper(team["id"], name, "_deliver", team["id"], name)
@@ -1410,11 +1443,16 @@ def cmd_status(args):
     print(f"\n  {'AGENT':<11} {'KIND':<9} {'STATUS':<9} {'STATE':<8} {'ROLE':<15} {'PANE':<9} SESSION")
     for a in agents_of(c, t["id"]):
         st = live.get(a["hname"], {}).get("agent_status", "-")
+        if st == "-" and a["status"] in ("running", "draining") and live:
+            st = "missing"  # DB에는 실행 중인데 herdr에 없음: 메시지가 배달되지 않는다
         print(f"  {a['name']:<11} {a['kind']:<9} {a['status']:<9} {st:<8} {(a['role'] or '-'):<15} {(a['pane_id'] or '-'):<9} {a['session_id']}")
     counts = c.execute("SELECT status, COUNT(*) n FROM tasks WHERE team_id=? GROUP BY status", (t["id"],)).fetchall()
     q = c.execute("SELECT recipient, COUNT(*) n FROM messages WHERE team_id=? AND status='queued' GROUP BY recipient", (t["id"],)).fetchall()
     print("\n  tasks: " + (", ".join(f"{r['status']}={r['n']}" for r in counts) or "none"))
     print("  queued messages: " + (", ".join(f"{r['recipient']}={r['n']}" for r in q) or "none"))
+    gone = [a["name"] for a in agents_of(c, t["id"]) if a["status"] in ("running", "draining") and live and a["hname"] not in live]
+    if gone:
+        print(f"  ⚠️  herdr에서 찾지 못한 에이전트: {', '.join(gone)} — 이 에이전트 앞 메시지는 대기한다. fleet worker resume <이름> 또는 fleet resume")
     if args.json:
         print(json.dumps({"team": dict(t), "agents": [dict(a) for a in agents_of(c, t["id"])]}, ensure_ascii=False))
 
