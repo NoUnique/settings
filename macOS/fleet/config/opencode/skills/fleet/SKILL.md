@@ -1,6 +1,6 @@
 ---
 name: fleet
-description: Command reference for the fleet multi-agent team CLI (herdr + OpenCode workers + Claude advisor) — creating, messaging, assigning tasks to, scaling and inspecting independent teammate agents. Load when you need exact fleet command syntax or team-coordination rules.
+description: Command reference for the fleet multi-agent team CLI (herdr + supervisor, workers and advisor on configurable harnesses) — creating, messaging, assigning tasks to, scaling and inspecting independent teammate agents. Load when you need exact fleet command syntax or team-coordination rules.
 ---
 
 # fleet CLI reference (for agents inside a fleet team)
@@ -11,7 +11,7 @@ Your identity comes from environment variables set by fleet (FLEET_TEAM, FLEET_A
 | Command | Use |
 |---|---|
 | `fleet status` | Team, every agent's status (running/stopped/draining/killed/lost), live herdr state (idle/working/blocked/done), queued messages, task counts |
-| `fleet worker list` | Workers with role, model, state, assigned tasks |
+| `fleet worker list` | Workers with role, harness, model, state, assigned tasks |
 | `fleet task list [--mine]` / `fleet task show T3` | Task registry |
 | `fleet inbox [-n 20]` / `fleet inbox --show 12` | Messages addressed to you / full text of a message (long messages are truncated on delivery) |
 
@@ -31,12 +31,12 @@ Your identity comes from environment variables set by fleet (FLEET_TEAM, FLEET_A
 ## Advisor (supervisor only)
 - `fleet ask "<question>" [--task T3]` starts a consultation; `fleet ask "<follow-up>" --task T3 --followup` continues the same discussion (the advisor keeps its session context).
 - Limits per task: `advisor.maxConsultationsPerTask`, `advisor.maxDiscussionRounds` (fleet refuses beyond them).
-- Text that looks like a secret (API keys, private keys, passwords) is refused before it leaves the machine.
+- Text that looks like a secret (API keys, private keys, passwords) is refused when the recipient's harness sends conversations to an external service (`claude`).
 - If the advisor does not reply within `advisor.replyTimeoutSec`, fleet sends you a `[fleet] system` notice — continue without it.
-- With `--no-advisor` teams, `fleet ask` fails immediately: work with the local team only.
+- In teams without an advisor, `fleet ask` fails immediately: work with the team only.
 
 ## Scaling (supervisor; the user may also do this)
-- `fleet worker add [N] [--role reviewer] [--model provider/model]` — new independent OpenCode sessions in new panes. Max is `workers.maxCount`.
+- `fleet worker add [N] [--role reviewer] [--harness claude|opencode] [--model M]` — new independent agent sessions in new panes. Without --harness/--model, fleet fills the configured worker groups that are short first. Max is `workers.maxCount`.
 - `fleet worker stop worker-NN` — graceful: idle workers stop now, busy ones after their current turn.
 - `fleet worker kill worker-NN` — immediate; its processes are cleaned up.
 - `fleet worker restart worker-NN` — restart the process and resume the same conversation session.
