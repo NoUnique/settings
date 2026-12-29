@@ -20,6 +20,20 @@ if [[ -d /opt/homebrew/share/zsh/site-functions ]] \
   fpath=(/opt/homebrew/share/zsh/site-functions $fpath)
 fi
 
+# ── oh-my-zsh ───────────────────────────────────────────────────
+# 설치는 scripts/zsh.sh. 프롬프트 테마와 git 별칭(gst, gco ...)을 준다.
+# 자동완성 초기화(compinit)도 oh-my-zsh가 하므로 있을 때는 아래 compinit을 건너뛴다.
+# ⚠️ 이 파일의 나머지 설정(히스토리, 별칭 등)은 반드시 이 뒤에 둔다. 앞에 두면 oh-my-zsh 기본값이 덮어쓴다.
+export ZSH="$HOME/.oh-my-zsh"
+ZSH_THEME="robbyrussell"
+plugins=(git)
+# 업데이트는 알림만. 직접 실행: omz update
+zstyle ':omz:update' mode reminder
+
+if [[ -r $ZSH/oh-my-zsh.sh ]]; then
+  source $ZSH/oh-my-zsh.sh
+else
+# oh-my-zsh가 없는 맥에서만 직접 초기화한다.
 autoload -Uz compinit
 
 # compinit은 fpath 전체를 훑어서 느리다(수백 ms). 셸을 열 때마다 내는 비용이라
@@ -28,11 +42,12 @@ autoload -Uz compinit
 #
 # ⚠️ -C 는 보안 검사뿐 아니라 **새 자동완성 함수 탐색도 건너뛴다.**
 #    새 도구를 설치한 직후 자동완성이 안 잡히면 캐시를 지우고 셸을 다시 열 것:
-#       rm -f ~/.zcompdump && exec zsh
+#       rm -f ~/.zcompdump* && exec zsh
 if [[ -n ${ZDOTDIR:-$HOME}/.zcompdump(#qN.mh+24) ]]; then
   compinit
 else
   compinit -C
+fi
 fi
 
 # 대소문자 구분 없이 매칭 (git ch<TAB> → checkout)
@@ -60,6 +75,12 @@ setopt AUTO_CD                # 디렉터리 이름만 입력해도 이동
 setopt INTERACTIVE_COMMENTS   # 대화형 셸에서도 # 주석 허용
 setopt NO_BEEP
 
+# ── 별칭 ────────────────────────────────────────────────────────
+# 숨김 파일 포함(-a), 자세히(-l), 크기를 읽기 쉬운 단위로(-h)
+alias ll='ls -alh'
+# macOS의 ls는 기본이 흑백이다. 켜야 폴더·링크·실행 파일이 터미널 테마 색으로 보인다.
+export CLICOLOR=1
+
 # ── 선택 사항 ───────────────────────────────────────────────────
 # vim 키 바인딩. vim에 익숙하면 켤 만하지만 줄 편집 동작이 크게 바뀐다.
 # 켜면 ESC로 노멀 모드, 히스토리 검색은 ctrl+r 그대로.
@@ -75,3 +96,6 @@ setopt NO_BEEP
 
 # Unity CLI
 [[ -f ~/.unity/env ]] && . ~/.unity/env
+
+# 맨 끝에 둘 것. 위의 존재 검사가 "없음"으로 끝나면 새 셸의 첫 프롬프트 화살표가 빨강(실패)으로 나온다.
+true

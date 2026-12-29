@@ -1256,6 +1256,12 @@ brew install --cask font-jetbrains-mono font-d2coding
 
 ### 외형
 
+**컬러 테마: Ghostty 기본색** (2026-12-29). Monokai Classic을 넣어 봤다가 익숙하지 않아 되돌렸다.
+바꾸려면 설정 파일에 `theme = 이름` 한 줄이면 된다. 내장 테마라 설치 직후부터 적용된다.
+`ghostty +list-themes`로 미리 보며 고르고, 바꾼 뒤에는 `⌘⇧,`(메뉴 Ghostty > Reload Configuration)로 설정을 다시 읽는다.
+이미 떠 있는 Ghostty는 창을 새로 열어도 예전 설정을 쓴다. Quick Terminal(⌥⌘T)도 마찬가지다.
+macOS의 `ls`는 기본이 흑백이라 테마를 넣어도 티가 안 난다 → `config/zsh/zshrc`에서 `CLICOLOR=1`로 색을 켠다.
+
 ```
 background-opacity = 0.5
 background-blur = true
@@ -1328,8 +1334,22 @@ fi
 새 도구를 설치한 직후 자동완성이 안 잡히면:
 
 ```bash
-rm -f ~/.zcompdump && exec zsh
+rm -f ~/.zcompdump* && exec zsh
 ```
+
+### 별칭
+
+`ll` = `ls -alh` (숨김 파일 포함, 자세히, 읽기 쉬운 크기 단위). 별칭은 `config/zsh/zshrc`의 "별칭" 자리에 추가한다.
+
+### oh-my-zsh (2026-12-29)
+
+`scripts/zsh.sh`가 `~/.oh-my-zsh`에 설치한다. 테마는 기본값 `robbyrussell`, 플러그인은 `git`.
+
+- **oh-my-zsh 테마는 프롬프트 모양만 바꾼다.** 배경색·색상표는 터미널(Ghostty의 `theme`, 15번)이 정한다.
+- **공식 설치 스크립트를 쓰지 않는다.** `~/.zshrc`를 자기 것으로 바꿔 이 저장소와의 링크가 끊긴다. 수동 설치 방식대로 저장소만 받는다.
+- 이 저장소의 히스토리·별칭 설정은 oh-my-zsh를 불러온 **뒤에** 둔다(`ll`은 oh-my-zsh도 정의한다).
+- 업데이트: `omz update` (알림만 뜨고 자동으로 하지 않는다)
+- 테마 바꾸기: `config/zsh/zshrc`의 `ZSH_THEME`. 이름은 `omz theme list`
 
 ### 히스토리
 
@@ -2202,5 +2222,5 @@ brew install --cask claude-code codex     # setup.sh는 Brewfile로 설치한다
 - **로그인은 사람이 한다.** 터미널에서 `claude`, `codex`를 한 번씩 실행하고 브라우저로 인증한다. 토큰을 이 저장소나 `~/.zshrc`에 적지 않는다.
 - 스스로 업데이트하지 않는다: `brew upgrade --cask claude-code codex`
 - Claude 데스크탑 앱에 들어 있는 `claude`와는 별개의 설치다. 설정 폴더 `~/.claude`는 같이 쓴다.
-- `codex`는 zsh 자동완성도 설치한다. 바로 안 되면 `rm -f ~/.zcompdump && exec zsh` (16번).
+- `codex`는 zsh 자동완성도 설치한다. 바로 안 되면 `rm -f ~/.zcompdump* && exec zsh` (16번).
 - 기존 VS Code 확장(14번)은 VS Code와 함께 기본 설치에서 빠졌고, 이 CLI들이 대신한다.

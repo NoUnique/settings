@@ -18,6 +18,21 @@ if [ -e "$DST" ] && [ ! -L "$DST" ]; then
   echo "    기존 ~/.zshrc를 .bak으로 백업"
 fi
 
+# ── oh-my-zsh ───────────────────────────────────────────────────
+# 공식 설치 스크립트(install.sh)는 ~/.zshrc를 자기 것으로 바꿔 아래 링크를 끊는다.
+# 그래서 공식 문서의 수동 설치 방식대로 저장소만 받고, 설정은 config/zsh/zshrc에 둔다.
+# ⚠️ CLT도 brew git도 없으면 /usr/bin/git이 설치 창을 띄우므로 brew git만 쓴다.
+OMZ="$HOME/.oh-my-zsh"
+if [ -r "$OMZ/oh-my-zsh.sh" ]; then
+  echo "    oh-my-zsh: 이미 설치됨"
+elif [ -x /opt/homebrew/bin/git ]; then
+  /opt/homebrew/bin/git clone -q --depth=1 https://github.com/ohmyzsh/ohmyzsh.git "$OMZ" \
+    && echo "    oh-my-zsh: 설치 완료" \
+    || echo "    ⚠️ oh-my-zsh 설치 실패 — 기본 프롬프트로 동작한다. 다시 실행하면 재시도"
+else
+  echo "    oh-my-zsh: brew git이 없어 건너뜀"
+fi
+
 ln -sfn "$SRC" "$DST"
 echo "    $DST → $SRC"
 
