@@ -55,6 +55,7 @@ Claude가 **하지 않는 것**: 비밀번호·passphrase 입력, TCC 권한 토
 | setup.sh 앞 | `sysadminctl -screenLock 3600 -password -` (sudo 바로 다음으로 옮김) | 관리자 비밀번호 |
 | setup.sh 뒤 | `gh auth login` (SSH, 기존 키 업로드 또는 생성) | 자격증명 |
 | setup.sh 뒤 | Slack 로그인 → 모양에서 색상 모드 **시스템** (30번) | 계정 자격증명, 앱 안 설정 |
+| setup.sh 뒤 | `claude`, `codex` 첫 실행 로그인 (31번) | 계정 자격증명 |
 | setup.sh 뒤 | 기본 브라우저 Chrome 지정 | 시스템 확인 창 |
 | 수시 | "로컬 네트워크 기기 찾기" 허용 창 → **기본은 허용 안 함**, 꼭 필요한 것만 허용 (허용: Bambu Studio — LAN 프린터 / 거부: Stats 등) | 사용자 방침 |
 | 수시 | "claude가 ○○을 제어하려 함"(자동화) 창 | TCC. 가능하면 이런 창이 안 뜨는 방법을 쓴다 |
@@ -2184,3 +2185,22 @@ Slack은 앱 안에 자체 테마 설정이 있다. 기본값이 "시스템 따�
 ```bash
 grep -oE '"(userTheme|systemThemeSyncEnabled)":[^,}]*' ~/Library/Application\ Support/Slack/storage/root-state.json
 ```
+
+---
+
+## 31. AI 코딩 에이전트 CLI — Claude Code, Codex ✅ (2026-12-29)
+
+```bash
+brew install --cask claude-code codex     # setup.sh는 Brewfile로 설치한다
+```
+
+| 명령 | cask | 배포 |
+|---|---|---|
+| `claude` | `claude-code` | Anthropic 공식 (downloads.claude.ai) |
+| `codex` | `codex` | OpenAI 공식 (github.com/openai/codex 릴리스) |
+
+- **로그인은 사람이 한다.** 터미널에서 `claude`, `codex`를 한 번씩 실행하고 브라우저로 인증한다. 토큰을 이 저장소나 `~/.zshrc`에 적지 않는다.
+- 스스로 업데이트하지 않는다: `brew upgrade --cask claude-code codex`
+- Claude 데스크탑 앱에 들어 있는 `claude`와는 별개의 설치다. 설정 폴더 `~/.claude`는 같이 쓴다.
+- `codex`는 zsh 자동완성도 설치한다. 바로 안 되면 `rm -f ~/.zcompdump && exec zsh` (16번).
+- 기존 VS Code 확장(14번)은 VS Code와 함께 기본 설치에서 빠졌고, 이 CLI들이 대신한다.

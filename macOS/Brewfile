@@ -7,6 +7,11 @@ brew "gh"             # GitHub CLI. SSH 키 생성+등록까지 대신해준다
 brew "displayplacer"  # 디스플레이 스케일링/배치를 CLI로
 brew "cliclick"       # 좌표 클릭. 접근성 API를 안 열어주는 앱 조작용
 
+# --- AI 코딩 에이전트 (CLI) ---
+# 둘 다 스스로 업데이트하지 않는다 → brew upgrade --cask claude-code codex
+cask "claude-code"    # Claude Code. 명령은 `claude`. 로그인은 사람이 (SETUP-LOG 31번)
+cask "codex"          # OpenAI Codex. 명령은 `codex`. 로그인은 사람이
+
 # --- GUI ---
 cask "google-chrome"
 cask "rectangle"             # 창 배치. 설정은 scripts/rectangle.sh
