@@ -21,7 +21,7 @@ defaults write com.apple.menuextra.clock Show24Hour -bool true
 
 # ── 메뉴 막대 오른쪽 끝 순서 ────────────────────────────────────
 # 기본 배치 (오른쪽 끝에서 왼쪽으로, 제어 센터·시계 제외):
-#   배터리 → 한/영 → Wi-Fi → Stats(scripts/stats.sh) → Hidden Bar(scripts/hiddenbar.sh) → 그 밖의 앱들
+#   배터리 → 한/영 → Wi-Fi → Stats(scripts/stats.sh) → Tailscale(scripts/tailscale.sh) → Hidden Bar(scripts/hiddenbar.sh) → 그 밖의 앱들
 #
 # 각 항목 위치는 그 항목을 띄우는 앱의 defaults에 "오른쪽 끝에서 잰 거리(pt)"로 저장된다.
 #   NSStatusItem Preferred Position <항목>

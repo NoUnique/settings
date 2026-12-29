@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# 앱 권한 켜기 — NoUnique-KeyMap(입력 모니터링 + 손쉬운 사용), Ghostty·Rectangle(손쉬운 사용)
+# 앱 권한 켜기 — NoUnique-KeyMap(입력 모니터링 + 손쉬운 사용), Ghostty·Rectangle(손쉬운 사용),
+#               Tailscale(VPN 구성 + 네트워크 확장)
 #
-# setup.sh가 마지막에 실행한다. 시스템 설정을 열어 위 세 앱의 스위치만 켠다(다른 앱은 건드리지 않는다).
+# setup.sh가 마지막에 실행한다. 시스템 설정을 열어 위 네 앱의 스위치만 켠다(다른 앱은 건드리지 않는다).
 # 사람이 할 일은 "개인정보 보호 및 보안" 확인 창에서 Touch ID나 암호를 넣는 것뿐이다. 이건 대신할 수 없다.
 #
 # 필요: 이 스크립트를 실행하는 쪽(소문자 claude 또는 터미널)의 손쉬운 사용 권한
@@ -155,6 +156,95 @@ else
   else
     echo "    ⚠️ Rectangle: 단축키가 아직 동작하지 않는다"; FAIL=1
   fi
+fi
+
+# ── Tailscale ───────────────────────────────────────────────────
+# 앱을 처음 띄우면 macOS가 두 가지를 묻는다: VPN 구성 추가(허용 버튼), 네트워크 확장(시스템 설정의 스위치).
+# 판정은 화면이 아니라 시스템 상태로 한다.
+TS_ID="io.tailscale.ipn.macsys"
+ts_vpn() { scutil --nc list | grep -q "$TS_ID"; }
+ts_ext() { systemextensionsctl list 2>/dev/null | grep "$TS_ID" | grep -q "activated enabled"; }
+
+# "'Tailscale'에서 VPN 구성을 추가하려고 합니다" 창의 허용. 창에 Tailscale과 VPN이 둘 다 적혀 있을 때만 누른다.
+ts_allow_vpn() {
+  osascript <<'EOF' 2>/dev/null
+tell application "System Events" to tell process "UserNotificationCenter"
+  repeat with w in windows
+    set t to ""
+    repeat with s in static texts of w
+      try
+        set t to t & (value of s) & " "
+      end try
+    end repeat
+    if t contains "Tailscale" and t contains "VPN" then
+      repeat with b in buttons of w
+        if (name of b) is in {"허용", "Allow"} then
+          perform action "AXPress" of b
+          return "pressed"
+        end if
+      end repeat
+    end if
+  end repeat
+end tell
+return "none"
+EOF
+}
+
+# ts_switch <press|read> → 0 | 1 | none
+# 이 화면의 스위치에는 이름이 없다. "Tailscale.app" 글자 다음에 처음 나오는 스위치가 Tailscale 것이다.
+# ⚠️ 바로 아래 줄이 회사 보안 프로그램일 수 있으므로, 다른 앱 이름(.app)이 먼저 나오면 누르지 않는다.
+ts_switch() {
+  osascript - "$1" <<'EOF' 2>/dev/null || echo none
+on run argv
+  tell application "System Events" to tell process "System Settings"
+    set els to entire contents of sheet 1 of front window
+    set found to false
+    repeat with i from 1 to count of els
+      set e to item i of els
+      set r to role of e
+      if r is "AXStaticText" then
+        set v to (value of e) as string
+        if v is "Tailscale.app" then
+          set found to true
+        else if found and v ends with ".app" then
+          return "none"
+        end if
+      else if r is "AXCheckBox" and found then
+        if (item 1 of argv) is "press" and ((value of e) as string) is "0" then perform action "AXPress" of e
+        return (value of e) as string
+      end if
+    end repeat
+  end tell
+  return "none"
+end run
+EOF
+}
+
+if [ ! -d /Applications/Tailscale.app ]; then
+  echo "    Tailscale: 설치 안 됨 — 건너뜀"
+elif ts_vpn && ts_ext; then
+  echo "    Tailscale: VPN 구성·네트워크 확장 이미 켜짐"
+else
+  pgrep -x Tailscale >/dev/null || { open -g -a Tailscale; sleep 5; }
+  if ! ts_vpn; then
+    ts_allow_vpn >/dev/null
+    for _ in $(seq 1 "$WAIT"); do ts_vpn && break; sleep 1; done
+  fi
+  ts_vpn && echo "    Tailscale VPN 구성: 추가됨" \
+         || { echo "    ⚠️ Tailscale VPN 구성: 추가되지 않음 → 창에서 직접 '허용'"; FAIL=1; }
+  if ! ts_ext; then
+    open "x-apple.systempreferences:com.apple.ExtensionsPreferences?extensionPointIdentifier=com.apple.system_extension.network_extension.extension-point"
+    sleep 4
+    if [ "$(ts_switch read)" = none ]; then
+      echo "    Tailscale 네트워크 확장: 목록에 없음"
+    else
+      echo "    Tailscale 네트워크 확장: 스위치를 켠다 → 확인 창이 뜨면 Touch ID 또는 암호 (사람)"
+      ts_switch press >/dev/null
+      for _ in $(seq 1 "$WAIT"); do ts_ext && break; sleep 1; done
+    fi
+  fi
+  ts_ext && echo "    Tailscale 네트워크 확장: 켜짐 → 메뉴 막대 아이콘에서 로그인 (사람)" \
+         || { echo "    ⚠️ Tailscale 네트워크 확장: 켜지지 않음"; FAIL=1; }
 fi
 
 [ $FAIL = 0 ] || echo "    확인 창에서 인증한 뒤 다시 실행: bash grant-permissions.sh"

@@ -3,8 +3,8 @@
 #
 # Stats 왼쪽의 메뉴 막대 아이콘을 전부 접었다 폈다 한다.
 #
-#   접힘:  ‹  [Stats]  Wi-Fi  한  배터리
-#   펼침:  … Claude  ChatGPT  Notion  |  ›  [Stats]  Wi-Fi  한  배터리
+#   접힘:  ‹  [Tailscale]  [Stats]  Wi-Fi  한  배터리
+#   펼침:  … Claude  ChatGPT  Notion  |  ›  [Tailscale]  [Stats]  Wi-Fi  한  배터리
 #
 # Hidden Bar는 아이콘 두 개를 띄운다.
 #   화살표(hiddenbar_expandcollapse) — 누르면 접기/펴기
@@ -24,7 +24,7 @@ sleep 1
 
 # --- 위치 ---
 # 메뉴 막대 위치는 오른쪽 끝에서 잰 거리(scripts/menubar.sh 참고). 값이 작을수록 오른쪽.
-#   Stats(359) < 화살표(365) < 구분선(372)  → Stats 바로 왼쪽에 › | 순서로 붙는다
+#   Stats(359) < Tailscale(362, scripts/tailscale.sh) < 화살표(365) < 구분선(372)
 # 다른 앱 아이콘은 이보다 큰 값이라 구분선 왼쪽에 놓이고, 접으면 숨겨진다.
 defaults write "$D" "NSStatusItem Preferred Position hiddenbar_expandcollapse" -float 365
 defaults write "$D" "NSStatusItem Preferred Position hiddenbar_separate"       -float 372

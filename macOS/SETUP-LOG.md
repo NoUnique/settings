@@ -34,7 +34,7 @@ mac-setup/
 0번 항목의 권한이 그걸 가능하게 한다.
 
 Claude가 **하지 않는 것**: 비밀번호·passphrase 입력, TCC 권한 토글 클릭.
-단, **NoUnique-KeyMap, Ghostty, Rectangle은 예외**다. Claude가 [`grant-permissions.sh`](grant-permissions.sh)로 스위치를 켠다(2026-12-29 사용자 결정).
+단, **NoUnique-KeyMap, Ghostty, Rectangle, Tailscale은 예외**다. Claude가 [`grant-permissions.sh`](grant-permissions.sh)로 스위치를 켠다(2026-12-29 사용자 결정. Tailscale은 VPN 구성 허용과 네트워크 확장 스위치).
 사람은 확인 창에 Touch ID/암호만 넣는다. 다른 앱에는 이 예외를 적용하지 않는다.
 전자는 자격증명이고 후자는 "Claude에게 권한을 줄지"를 결정하는 스위치라, 사람 몫이다.
 
@@ -56,6 +56,7 @@ Claude가 **하지 않는 것**: 비밀번호·passphrase 입력, TCC 권한 토
 | setup.sh 뒤 | `gh auth login` (SSH, 기존 키 업로드 또는 생성) | 자격증명 |
 | setup.sh 뒤 | Slack 로그인 → 모양에서 색상 모드 **시스템** (30번) | 계정 자격증명, 앱 안 설정 |
 | setup.sh 뒤 | `claude`, `codex` 첫 실행 로그인 (31번) | 계정 자격증명 |
+| setup.sh 뒤 | Tailscale: 네트워크 확장 확인 창에 **Touch ID/암호**, 그다음 메뉴 막대에서 로그인 (32번) | 자격증명 |
 | setup.sh 뒤 | 기본 브라우저 Chrome 지정 | 시스템 확인 창 |
 | 수시 | "로컬 네트워크 기기 찾기" 허용 창 → **기본은 허용 안 함**, 꼭 필요한 것만 허용 (허용: Bambu Studio — LAN 프린터 / 거부: Stats 등) | 사용자 방침 |
 | 수시 | "claude가 ○○을 제어하려 함"(자동화) 창 | TCC. 가능하면 이런 창이 안 뜨는 방법을 쓴다 |
@@ -72,7 +73,7 @@ Claude가 **하지 않는 것**: 비밀번호·passphrase 입력, TCC 권한 토
   `screencapture`로 화면을 확인한다.** 창이 떠 있으면 다음 작업으로 넘어가지 않는다.
 - Claude가 바로 처리하는 창: 출처가 확인된 앱의 첫 실행 확인("인터넷에서 다운로드된 앱"),
   로컬 네트워크 요청 거부, 앱 자체 안내 창(이 문서에 결정이 기록된 것).
-- NoUnique-KeyMap의 "키스트로크를 받으려고 합니다" 창, Ghostty·Rectangle의 손쉬운 사용 요청 창: 묻지 말고
+- NoUnique-KeyMap의 "키스트로크를 받으려고 합니다" 창, Ghostty·Rectangle의 손쉬운 사용 요청 창, Tailscale의 VPN 구성·네트워크 확장 창: 묻지 말고
   `bash grant-permissions.sh`로 처리한다. Touch ID/암호 창이 뜨면 그것만 사람에게 알린다.
 - 사람에게 즉시 알리는 창: 그 밖의 TCC 권한 부여(손쉬운 사용·화면 기록·자동화·앱 관리), 비밀번호,
   이 문서에 결정이 없는 선택지. **알릴 때는 무슨 창인지, 왜 떴는지, 권장 선택을 같이 말한다.**
@@ -1846,8 +1847,8 @@ for d in com.apple.controlcenter com.apple.TextInputMenuAgent eu.exelban.Stats; 
 (같은 종류: Bartender(유료), Ice(무료). macOS 26에서는 셋 다 평이 엇갈린다.)
 
 ```
-접힘:  ‹  [CPU][GPU][RAM] ↑↓   Wi-Fi  한  배터리   제어센터  시계
-펼침:  … Claude  ChatGPT  Notion  |  ›  [CPU][GPU][RAM] ↑↓   Wi-Fi  한  배터리
+접힘:  ‹  [Tailscale]  [CPU][GPU][RAM] ↑↓   Wi-Fi  한  배터리   제어센터  시계
+펼침:  … Claude  ChatGPT  Notion  |  ›  [Tailscale]  [CPU][GPU][RAM] ↑↓   Wi-Fi  한  배터리
 ```
 
 Hidden Bar가 띄우는 아이콘 두 개:
@@ -1860,6 +1861,7 @@ Hidden Bar가 띄우는 아이콘 두 개:
 | 항목 | 값 |
 |---|---|
 | Stats | 359 |
+| Tailscale | 362 — 화살표보다 오른쪽이라 접어도 보인다 (32번) |
 | 화살표 | 365 |
 | 구분선 | 372 |
 
@@ -2224,3 +2226,52 @@ brew install --cask claude-code codex     # setup.sh는 Brewfile로 설치한다
 - Claude 데스크탑 앱에 들어 있는 `claude`와는 별개의 설치다. 설정 폴더 `~/.claude`는 같이 쓴다.
 - `codex`는 zsh 자동완성도 설치한다. 바로 안 되면 `rm -f ~/.zcompdump* && exec zsh` (16번).
 - 기존 VS Code 확장(14번)은 VS Code와 함께 기본 설치에서 빠졌고, 이 CLI들이 대신한다.
+
+---
+
+## 32. Tailscale — 메뉴 막대에 항상 보이고 Dock에는 없음 ✅ (2026-12-29)
+
+**실행: [`scripts/tailscale.sh`](scripts/tailscale.sh)** (자리·Dock·자동 시작) + [`grant-permissions.sh`](grant-permissions.sh) (허용) · 설치는 [`Brewfile`](Brewfile)의 `cask "tailscale-app"`
+
+| 키 (`io.tailscale.ipn.macsys`) | 값 | 비고 |
+|---|---|---|
+| `NSStatusItem Preferred Position Item-0` | 362 | Stats(359)와 Hidden Bar 화살표(365) 사이. 구분선 오른쪽이라 접어도 보인다 |
+| `HideDockIcon` | true | **창이 모두 닫혔을 때만** 숨긴다. 로그인 안내 창이 떠 있으면 Dock에 보이는 게 정상 |
+| `TailscaleStartOnLogin` | true | 로그인 시 시작. 앱이 스스로 등록한다 |
+
+키 출처: https://tailscale.com/kb/1315/mdm-keys
+
+첫 실행 때 뜨는 창:
+1. "'Tailscale'에서 VPN 구성을 추가하려고 합니다" → 허용 (스크립트)
+2. "새로운 네트워크 확장 프로그램" → 시스템 설정의 스위치 (스크립트) → **Touch ID/암호 (사람)**
+3. "Welcome to Tailscale" 안내 창 → **Claude가 로그인 화면까지 넘긴다** (사용자에게 넘기라고 하지 말 것):
+   Get started → 권한 둘 다 Granted 확인, Next → 자동 시작 켬·알림 끔(기본값), Next → Sign in to your network
+4. 브라우저 로그인 (사람. 약관 동의가 포함된다) → 다른 기기와 **같은 계정**(GitHub)으로. 다른 계정이면 별개의 네트워크가 된다
+5. "You are connected" → Next → **Menu bar only** 선택 → Reveal the Tailscale menu (Claude)
+
+5번의 Menu bar only는 `HideDockIcon`과 같은 설정이다(골라도 저장값이 바뀌지 않았다). 한 번 마치면 다시 실행해도 창이 뜨지 않고 Dock에도 없다.
+로그인하기 전까지는 메뉴 막대 아이콘에 빨간 느낌표가 붙는다.
+
+**⚠️ 회사 맥이면** 개인 VPN을 써도 되는지 먼저 확인한다. 시스템 설정으로 막혀 있지 않아도 규정은 따로다.
+
+### 완전히 지우기
+
+`brew uninstall`만으로는 **VPN 구성이 남는다.** 순서대로:
+
+```bash
+tailscale configure sysext deactivate
+brew uninstall --zap --cask tailscale-app
+```
+
+그다음 시스템 설정 > VPN > Tailscale ⓘ > **구성 삭제…** (Touch ID). 확인: `scutil --nc list`, `systemextensionsctl list`
+
+- 삭제 중에 "Claude.app이 System Events.app을 제어하려고 합니다"가 뜰 수 있다. Homebrew가 로그인 항목에서 앱을 빼려는 것이다.
+  **허용 안 함**을 눌러도 경고만 남기고 삭제는 계속된다.
+- `tailscale configure --help`는 앱이 떠 있을 때 응답 없이 멈췄다.
+
+**메모**
+- 설치(pkg)가 끝나면 앱이 바로 실행돼 창을 띄운다. 처음에 이 창들을 미리 알리지 않아 사용자가 직접 눌러 버렸고, 지우고 다시 했다.
+  **설치 전에 어떤 창이 뜨고 누가 누르는지부터 알릴 것.**
+- 네트워크 확장 스위치 바로 아래에 회사 보안 프로그램 스위치가 있었다. 스크립트는 Tailscale 줄만 누르고, 확실하지 않으면 누르지 않는다.
+- `grant-permissions.sh`의 Tailscale 부분에서 **실제로 누르는 동작은 아직 시험하지 못했다**(이 맥에서는 스크립트를 쓰기 전에 손으로 켰다).
+  스위치를 찾는 것과 "이미 켜짐" 판정만 확인했다. 다음 맥에서 확인할 것.

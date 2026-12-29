@@ -21,6 +21,7 @@ cask "ghostty"               # 터미널. 설정은 scripts/ghostty.sh + config/
 cask "stablyai/orca/orca", trusted: true   # 에이전트 개발 환경. VS Code 대신 쓴다. `orca` CLI도 링크된다
 cask "stats"                 # 메뉴 막대 CPU/GPU/메모리 모니터. 설정은 scripts/stats.sh
 cask "hiddenbar"             # 메뉴 막대 아이콘 접기/펴기. 설정은 scripts/hiddenbar.sh
+cask "tailscale-app"         # VPN(메시). 설치에 관리자 암호 필요(pkg). Dock에는 안 넣고 메뉴 막대에 항상 보인다. 설정은 scripts/tailscale.sh
 
 # --- 협업 ---
 cask "slack"

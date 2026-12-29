@@ -65,14 +65,16 @@ cat <<EOF
     - "로컬 네트워크 기기 찾기" → 기본은 허용 안 함 (NAS 등 꼭 필요한 것만 허용)
     - "○○을(를) 제어하려 함"(자동화) → 무슨 창인지 알리고 사람이 결정
     - "NoUnique-KeyMap.app이 키스트로크를 받으려고 합니다" → 그대로 둔다. 끝에서 스크립트가 권한을 켠다
+    - "'Tailscale'에서 VPN 구성을 추가하려고 합니다" / "새로운 네트워크 확장 프로그램" → 그대로 둔다. 끝에서 스크립트가 처리한다
 
   [끝난 뒤]
-    7) NoUnique-KeyMap(입력 모니터링, 손쉬운 사용), Ghostty·Rectangle(손쉬운 사용): 스위치는 자동으로 켠다. 사람은 확인 창에 Touch ID/암호만
+    7) NoUnique-KeyMap(입력 모니터링, 손쉬운 사용), Ghostty·Rectangle(손쉬운 사용), Tailscale(VPN 구성, 네트워크 확장): 스위치는 자동으로 켠다. 사람은 확인 창에 Touch ID/암호만
     8) SSH: 고른 방식대로 (NAS 복원이면 NAS 로그인 / gh auth login)
     9) 기본 브라우저 Chrome 지정 (시스템 확인 창)
    10) App Store 앱 직접 설치: ${MAS_LIST:-없음}
    11) Slack 로그인 → 환경설정(⌘,) > 모양에서 색상 모드 "시스템" (다크 모드가 자동으로 따라오지 않는다)
    12) CLI 로그인: 터미널에서 claude, codex 를 한 번씩 실행 (브라우저 인증)
+   13) Tailscale 로그인: 메뉴 막대 아이콘에서 (브라우저 인증). 회사 맥이면 개인 VPN 허용 여부 먼저 확인
 EOF
 
 step "선택 — 여기서 전부 정한다"
@@ -180,7 +182,7 @@ for s in scripts/*.sh; do
 done
 
 # ---------------------------------------------------------------- [뒤] 사람
-step "앱 권한 (NoUnique-KeyMap, Ghostty, Rectangle) — 확인 창이 뜨면 Touch ID 또는 암호"
+step "앱 권한 (NoUnique-KeyMap, Ghostty, Rectangle, Tailscale) — 확인 창이 뜨면 Touch ID 또는 암호"
 bash grant-permissions.sh
 
 step "남은 사람 단계"
@@ -213,6 +215,9 @@ cat <<EOF
   5) CLI 로그인 — 터미널에서 한 번씩 실행하고 브라우저로 인증
        claude
        codex
+
+  6) Tailscale 로그인 — 안내 창에서 Sign in to your network (브라우저 인증, 다른 기기와 같은 계정)
+       마지막 화면에서 "Menu bar only" 선택
 
   ※ 위 "앱 권한" 단계에서 ⚠️가 나왔으면: bash grant-permissions.sh 다시 실행
 EOF
