@@ -54,6 +54,7 @@ Claude가 **하지 않는 것**: 비밀번호·passphrase 입력, TCC 권한 토
 | setup.sh 뒤 | NoUnique-KeyMap·Ghostty·Rectangle 권한 확인 창에 **Touch ID/암호** (스위치는 `grant-permissions.sh`가 켠다, 9번·12번·15번) | 자격증명 |
 | setup.sh 앞 | `sysadminctl -screenLock 3600 -password -` (sudo 바로 다음으로 옮김) | 관리자 비밀번호 |
 | setup.sh 뒤 | `gh auth login` (SSH, 기존 키 업로드 또는 생성) | 자격증명 |
+| setup.sh 뒤 | Slack 로그인 → 모양에서 색상 모드 **시스템** (30번) | 계정 자격증명, 앱 안 설정 |
 | setup.sh 뒤 | 기본 브라우저 Chrome 지정 | 시스템 확인 창 |
 | 수시 | "로컬 네트워크 기기 찾기" 허용 창 → **기본은 허용 안 함**, 꼭 필요한 것만 허용 (허용: Bambu Studio — LAN 프린터 / 거부: Stats 등) | 사용자 방침 |
 | 수시 | "claude가 ○○을 제어하려 함"(자동화) 창 | TCC. 가능하면 이런 창이 안 뜨는 방법을 쓴다 |
@@ -2168,3 +2169,18 @@ Ghostty를 꺼도 팀은 herdr 서버에서 계속 돈다. setup.sh가 자동으
 기본값으로 다크 모드를 쓴다. 묻지 않고 적용한다.
 `defaults`로 `AppleInterfaceStyle`만 바꾸면 다음 로그인까지 반영되지 않아 System Events로 바꾼다(바로 반영).
 "자동"이 켜져 있으면 낮에 라이트로 돌아가므로 같이 끈다.
+
+### 함정: Slack은 맥 설정을 따라오지 않는다
+
+Slack은 앱 안에 자체 테마 설정이 있다. 기본값이 "시스템 따르기" 꺼짐 + 라이트라서 맥을 다크로 바꿔도 밝은 채로 남는다.
+로그인한 뒤 앱 안에서 고르는 값이라 `dark-mode.sh`로는 바꿀 수 없다.
+
+1. (사람) Slack 로그인 → `⌘,` → 모양(Appearance) → 색상 모드 **시스템**
+2. 그래도 밝으면 `⌘Q`로 완전히 종료했다가 다시 연다. 이 맥에서는 "시스템 따르기"가 켜져 있는데도
+   실행 중인 Slack은 밝은 채였고, 다시 띄우자 다크로 바뀌었다.
+
+확인 (`userTheme`이 `dark`면 정상. `slackDefaults`의 `light`/`false`는 Slack 기본값이라 무시한다):
+
+```bash
+grep -oE '"(userTheme|systemThemeSyncEnabled)":[^,}]*' ~/Library/Application\ Support/Slack/storage/root-state.json
+```

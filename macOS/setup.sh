@@ -71,6 +71,7 @@ cat <<EOF
     8) SSH: 고른 방식대로 (NAS 복원이면 NAS 로그인 / gh auth login)
     9) 기본 브라우저 Chrome 지정 (시스템 확인 창)
    10) App Store 앱 직접 설치: ${MAS_LIST:-없음}
+   11) Slack 로그인 → 환경설정(⌘,) > 모양에서 색상 모드 "시스템" (다크 모드가 자동으로 따라오지 않는다)
 EOF
 
 step "선택 — 여기서 전부 정한다"
@@ -204,6 +205,9 @@ cat <<EOF
        시스템 설정 > 데스크탑 및 Dock > 기본 웹 브라우저
 
   3) App Store 앱 직접 설치: ${MAS_LIST:-없음}
+
+  4) Slack 로그인 → 환경설정(⌘,) > 모양 > 색상 모드 "시스템"
+       그래도 밝으면 ⌘Q로 종료했다가 다시 열기
 
   ※ 위 "앱 권한" 단계에서 ⚠️가 나왔으면: bash grant-permissions.sh 다시 실행
 EOF
