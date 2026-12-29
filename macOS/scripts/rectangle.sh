@@ -79,8 +79,8 @@ cat <<'EOF'
 
 Rectangle 설정 완료.
 
-남은 수동 단계 (macOS 보안 정책상 사람이 눌러야 함):
-  시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용 > Rectangle 켜기
+남은 단계 — 손쉬운 사용 권한:
+  bash grant-permissions.sh   (setup.sh는 끝에서 자동 실행. 사람은 확인 창에 Touch ID/암호만)
 
 확인:
   defaults read com.knollsoft.Rectangle

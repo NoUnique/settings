@@ -7,7 +7,7 @@
 #   3) NoUnique-KeyMap  실제 F18 keyDown을 삼키고 그 순간 수식키 없는 F18 down+up을 보내 단축키가 바로 전환하게 한다.
 #                Shift 등 수식키를 누르고 있어도 전환하고, 전환이 끝날 때까지 뒤따라 친 글자를 잠깐 붙잡는다.
 #                (config/nounique-keymap/NoUnique-KeyMap.swift)
-#                입력 모니터링 + 손쉬운 사용 권한 필요(사람). 로그인 시 LaunchAgent로 자동 실행.
+#                입력 모니터링 + 손쉬운 사용 권한 필요(grant-permissions.sh가 켠다). 로그인 시 LaunchAgent로 자동 실행.
 #                꺼져 있으면 2)의 단축키가 그대로 동작한다(키를 뗄 때 전환하는 예전 방식).
 #
 # ── 왜 이렇게 됐나 (시행착오) ──────────────────────────────────────
@@ -152,7 +152,8 @@ PLIST_END
     /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true
     install_keymap
     echo "    적용 완료 (로그인 시 자동 재적용)"
-    echo "    ※ 처음 한 번(사람): 시스템 설정 > 개인정보 보호 및 보안 > 입력 모니터링, 손쉬운 사용 > NoUnique-KeyMap 켜기"
+    echo "    ※ 처음 한 번: bash grant-permissions.sh (setup.sh는 끝에서 자동 실행)"
+    echo "      입력 모니터링, 손쉬운 사용 > NoUnique-KeyMap 스위치를 켠다. 사람은 확인 창에 Touch ID/암호만."
     echo "      다시 빌드되면 서명이 바뀌어 두 권한을 다시 줘야 한다: 두 목록에서 NoUnique-KeyMap을 −로 지우고 다시 켜기."
     echo "      (토글이 켜져 있어도 예전 빌드에 준 권한이면 적용되지 않는다. 그동안 한/영은 예전 방식으로 동작)"
     echo "      이 앱 항목만 지우기: tccutil reset ListenEvent ${KM_LABEL}; tccutil reset Accessibility ${KM_LABEL}"

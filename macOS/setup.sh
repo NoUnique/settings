@@ -58,17 +58,19 @@ cat <<EOF
          - 화면 기록 (목록에 없으면 + 로 claude.app 추가 → Claude 앱 재시작)
     4) sudo 비밀번호 1회 (한/영 확인)
     5) 잠금 화면 암호 요구 1시간 — 관리자 비밀번호 1회 (sysadminctl)
+    6) Dock 옵션 고르기 (바로 아래에서 묻는다): 업무용 PC 자리 만들기 / Apple TV·음악 아이콘 빼기
 
   [자동 구간 중 — 창이 뜨면 Claude가 처리하거나 바로 알린다]
     - "인터넷에서 다운로드된 앱" 첫 실행 확인 → 열기
     - "로컬 네트워크 기기 찾기" → 기본은 허용 안 함 (NAS 등 꼭 필요한 것만 허용)
     - "○○을(를) 제어하려 함"(자동화) → 무슨 창인지 알리고 사람이 결정
+    - "NoUnique-KeyMap.app이 키스트로크를 받으려고 합니다" → 그대로 둔다. 끝에서 스크립트가 권한을 켠다
 
   [끝난 뒤]
-    6) 손쉬운 사용: Rectangle, Ghostty 켜기 → 각 앱 재시작
-    7) SSH: 고른 방식대로 (NAS 복원이면 NAS 로그인 / gh auth login)
-    8) 기본 브라우저 Chrome 지정 (시스템 확인 창)
-    9) App Store 앱 직접 설치: ${MAS_LIST:-없음}
+    7) NoUnique-KeyMap(입력 모니터링, 손쉬운 사용), Ghostty·Rectangle(손쉬운 사용): 스위치는 자동으로 켠다. 사람은 확인 창에 Touch ID/암호만
+    8) SSH: 고른 방식대로 (NAS 복원이면 NAS 로그인 / gh auth login)
+    9) 기본 브라우저 Chrome 지정 (시스템 확인 창)
+   10) App Store 앱 직접 설치: ${MAS_LIST:-없음}
 EOF
 
 step "선택 — 여기서 전부 정한다"
@@ -82,10 +84,19 @@ echo "  SSH 키:  1) NAS 백업에서 복원   2) gh로 새로 생성   3) 나�
 read -r -p "  고르기 [1/2/3] > " SSH_MODE </dev/tty
 case "$SSH_MODE" in 1|2) ;; *) SSH_MODE=3 ;; esac
 
+DOCK_WORK_PC=0
+DOCK_HIDE_TV_MUSIC=0
+read -r -p "  업무용 PC인가? Dock 범용 그룹 오른쪽에 회사 앱을 놓을 빈 자리를 만든다 [y/N] > " yn </dev/tty
+[[ "$yn" =~ ^[Yy]$ ]] && DOCK_WORK_PC=1
+read -r -p "  Dock에서 Apple TV·음악 아이콘을 뺄까? [y/N] > " yn </dev/tty
+[[ "$yn" =~ ^[Yy]$ ]] && DOCK_HIDE_TV_MUSIC=1
+
 step "선택 요약"
 echo "  선택 앱:  ${OPTIONAL_CASKS[*]:-없음}"
 case "$SSH_MODE" in 1) SSH_DESC="NAS 백업에서 복원" ;; 2) SSH_DESC="gh로 새로 생성" ;; *) SSH_DESC="나중에" ;; esac
 echo "  SSH 키:   $SSH_DESC"
+yesno() { [ "$1" = 1 ] && echo "예" || echo "아니요"; }
+echo "  Dock:     업무용 PC 자리 $(yesno $DOCK_WORK_PC), TV·음악 빼기 $(yesno $DOCK_HIDE_TV_MUSIC)"
 read -r -p $'  이대로 진행? [Y/n] > ' go </dev/tty
 [[ "$go" =~ ^[Nn]$ ]] && { echo "  중단"; exit 1; }
 
@@ -156,6 +167,10 @@ else
 fi
 
 step "개별 설정"
+# Dock 선택을 이 맥에 저장한다. scripts/dock.sh가 읽는다 (나중에 dock.sh만 다시 돌려도 유지)
+mkdir -p "$HOME/.config/nounique-settings"
+printf 'DOCK_WORK_PC=%s\nDOCK_HIDE_TV_MUSIC=%s\n' "$DOCK_WORK_PC" "$DOCK_HIDE_TV_MUSIC" \
+  > "$HOME/.config/nounique-settings/dock.conf"
 for s in scripts/*.sh; do
   [ -f "$s" ] || continue
   echo "  → $s"
@@ -163,6 +178,9 @@ for s in scripts/*.sh; do
 done
 
 # ---------------------------------------------------------------- [뒤] 사람
+step "앱 권한 (NoUnique-KeyMap, Ghostty, Rectangle) — 확인 창이 뜨면 Touch ID 또는 암호"
+bash grant-permissions.sh
+
 step "남은 사람 단계"
 case "$SSH_MODE" in
   1) cat <<'EOF'
@@ -182,14 +200,12 @@ EOF
 esac
 cat <<EOF
 
-  2) 손쉬운 사용 권한 — Rectangle, Ghostty (켠 뒤 앱 재시작)
-       시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용
-       Ghostty는 목록에 없으면 + 로 /Applications/Ghostty.app 추가
-
-  3) Chrome을 기본 브라우저로
+  2) Chrome을 기본 브라우저로
        시스템 설정 > 데스크탑 및 Dock > 기본 웹 브라우저
 
-  4) App Store 앱 직접 설치: ${MAS_LIST:-없음}
+  3) App Store 앱 직접 설치: ${MAS_LIST:-없음}
+
+  ※ 위 "앱 권한" 단계에서 ⚠️가 나왔으면: bash grant-permissions.sh 다시 실행
 EOF
 
 step "완료"

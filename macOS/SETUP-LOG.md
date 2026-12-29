@@ -34,6 +34,8 @@ mac-setup/
 0번 항목의 권한이 그걸 가능하게 한다.
 
 Claude가 **하지 않는 것**: 비밀번호·passphrase 입력, TCC 권한 토글 클릭.
+단, **NoUnique-KeyMap, Ghostty, Rectangle은 예외**다. Claude가 [`grant-permissions.sh`](grant-permissions.sh)로 스위치를 켠다(2026-12-29 사용자 결정).
+사람은 확인 창에 Touch ID/암호만 넣는다. 다른 앱에는 이 예외를 적용하지 않는다.
 전자는 자격증명이고 후자는 "Claude에게 권한을 줄지"를 결정하는 스위치라, 사람 몫이다.
 
 ### 사람 개입 체크리스트 — 시작 전에 전부 알려주고, 필요한 순간에 바로 말할 것
@@ -48,7 +50,8 @@ Claude가 **하지 않는 것**: 비밀번호·passphrase 입력, TCC 권한 토
 | 시작 전 | **선택은 전부 setup.sh 맨 처음에 받는다**: 선택 앱(Brewfile.optional) 하나씩 y/N, SSH 키 출처(NAS 복원/gh 새로 생성/나중에) → 요약 확인 후 진행 | 기계마다 다름 |
 | 시작 전 | 화면 기록: `+`로 `~/Library/Application Support/Claude/claude-code/<버전>/<해시>/claude.app` 추가 → **Claude 앱 재시작** | TCC. 목록에 자동으로 안 뜬다 |
 | setup.sh 앞 | `sudo -v` 비밀번호 (한/영 확인) | 자격증명 |
-| setup.sh 뒤 | 손쉬운 사용: **Rectangle**, **Ghostty** 켜기 → 각 앱 재시작 | TCC |
+| 시작 전 | Dock 옵션: 업무용 PC 자리 / Apple TV·음악 빼기 (setup.sh가 묻는다, 17번) | 기계마다 다름 |
+| setup.sh 뒤 | NoUnique-KeyMap·Ghostty·Rectangle 권한 확인 창에 **Touch ID/암호** (스위치는 `grant-permissions.sh`가 켠다, 9번·12번·15번) | 자격증명 |
 | setup.sh 앞 | `sysadminctl -screenLock 3600 -password -` (sudo 바로 다음으로 옮김) | 관리자 비밀번호 |
 | setup.sh 뒤 | `gh auth login` (SSH, 기존 키 업로드 또는 생성) | 자격증명 |
 | setup.sh 뒤 | 기본 브라우저 Chrome 지정 | 시스템 확인 창 |
@@ -67,7 +70,9 @@ Claude가 **하지 않는 것**: 비밀번호·passphrase 입력, TCC 권한 토
   `screencapture`로 화면을 확인한다.** 창이 떠 있으면 다음 작업으로 넘어가지 않는다.
 - Claude가 바로 처리하는 창: 출처가 확인된 앱의 첫 실행 확인("인터넷에서 다운로드된 앱"),
   로컬 네트워크 요청 거부, 앱 자체 안내 창(이 문서에 결정이 기록된 것).
-- 사람에게 즉시 알리는 창: TCC 권한 부여(손쉬운 사용·화면 기록·자동화·앱 관리), 비밀번호,
+- NoUnique-KeyMap의 "키스트로크를 받으려고 합니다" 창, Ghostty·Rectangle의 손쉬운 사용 요청 창: 묻지 말고
+  `bash grant-permissions.sh`로 처리한다. Touch ID/암호 창이 뜨면 그것만 사람에게 알린다.
+- 사람에게 즉시 알리는 창: 그 밖의 TCC 권한 부여(손쉬운 사용·화면 기록·자동화·앱 관리), 비밀번호,
   이 문서에 결정이 없는 선택지. **알릴 때는 무슨 창인지, 왜 떴는지, 권장 선택을 같이 말한다.**
 - 처리한 창은 이 문서에 기록한다. 다음 맥에서는 결정이 이미 있으므로 묻지 않고 처리한다.
 
@@ -516,7 +521,7 @@ brew install --cask rectangle
 ```
 
 Rectangle 0.98. 설치 후 **손쉬운 사용 권한**을 켜야 동작한다
-(시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용 > Rectangle).
+(시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용 > Rectangle). [`grant-permissions.sh`](grant-permissions.sh)가 켜고 앱을 다시 띄운다(2026-12-29).
 
 첫 실행 시 단축키 프리셋을 묻는다 → **권장 설정** 선택.
 
@@ -960,7 +965,9 @@ killall TextInputMenuAgent   # 다시 읽게 재시작. 완전한 반영은 재�
        다시 보낸 키가 탭을 다시 지날 때까지 새 키도 붙잡아 순서를 지킨다(안 그러면 `kKkkk`처럼 뒤섞였다). 0.3초 안에 안 돌아오면 풀어 준다.
     3. 실제 F18 keyUp과 키 반복은 삼킨다(한 번 누름 = 한 번 전환).
   - macOS 단축키(id 60) = F18, **켜 둔다**(프로그램이 이걸 눌러서 전환한다). 프로그램이 꺼져 있으면 예전 방식(뗄 때 전환)으로 동작한다.
-  - 권한: **입력 모니터링 + 손쉬운 사용 > NoUnique-KeyMap** (사람). 키를 삼키고 다시 보내야 해서 둘 다 필요하다.
+  - 권한: **입력 모니터링 + 손쉬운 사용 > NoUnique-KeyMap**. 키를 삼키고 다시 보내야 해서 둘 다 필요하다.
+    [`grant-permissions.sh`](grant-permissions.sh)가 두 스위치를 켜고, 프로그램을 다시 띄우고, 이벤트 탭 마스크(0x1c00)로 동작까지 확인한다.
+    사람은 확인 창에 Touch ID/암호만 넣는다. 인증 직후라면 두 번째 스위치는 다시 묻지 않는다(2026-12-29 확인).
     "앱 백그라운드 활동 — NoUnique-KeyMap" 알림도 한 번 뜬다(정보성).
   - Caps Lock → Esc는 hidutil에 그대로 둔다(키보드 단계 치환이라 프로그램이 죽어도 동작).
   - **원인 측정 (2026-11-20).** 테스트용 창을 띄우고 키를 보내면서, 글자마다 그 앱이 실제로 쓴 입력 소스를 기록했다.
@@ -1007,7 +1014,15 @@ GUI 경로는 시스템 설정 > 제어 센터 > 배터리 > 백분율 보기.
 
 ---
 
-## 14. VS Code + Claude Code 확장 ✅
+## 14. VS Code + Claude Code 확장 — 기본 설치에서 제외 (2026-12-29, Orca로 대체)
+
+> **지금은 VS Code 대신 Orca를 기본으로 설치한다.** `Brewfile`에서 VS Code와 확장 3개를 뺐다.
+> 직접 설치한 맥에서는 `scripts/vscode.sh`와 Dock 항목이 그대로 동작하고, 없으면 건너뛴다. 아래는 당시 기록이다.
+>
+> **Orca(ADE)** — `cask "stablyai/orca/orca", trusted: true`
+> - 함정: Homebrew 공식 캐스크 `orca`는 이름만 같은 **Plotly 차트 도구**다. 제작사 tap 경로를 끝까지 써야 한다.
+> - 서명 확인: `spctl -a -vv /Applications/Orca.app` → Notarized / Developer ID Application: Lovecast LLC (6CX3WHS9HZ)
+> - Dock 위치는 Ghostty 바로 오른쪽 (17번).
 
 **[`Brewfile`](Brewfile)에 선언** — 별도 스크립트가 필요 없다.
 
@@ -1182,7 +1197,10 @@ osascript -e 'tell application "System Events" to make login item at end \
 ... If the permissions are not granted, the keybind will not work."
 
 권한이 없으면 **Ghostty가 포커스를 가졌을 때만** 동작한다(일반 키바인드로 격하).
-시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용에서 Ghostty를 켜고 **앱을 재시작**해야 한다.
+시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용에서 Ghostty를 켜야 한다.
+**[`grant-permissions.sh`](grant-permissions.sh)가 켠다**(setup.sh 끝에서 자동 실행). 사람은 확인 창에 Touch ID/암호만 넣는다.
+동작 여부는 Ghostty의 이벤트 탭(마스크 0x400)으로 판정한다. 2026-12-29에는 권한을 켜자 재시작 없이 바로 탭이 생겼다.
+탭이 안 생기면 스크립트가 열린 창이 없을 때만 다시 띄운다.
 
 **④ ★ 한글 입력 상태에서 단축키가 먹지 않는다 → 물리 키로 지정**
 
@@ -1346,7 +1364,9 @@ zsh -ic  'compaudit'   # 권한 경고 없어야 함
 ```
 [범용]   Finder · 앱 · App Store · 시스템 설정 · iPhone 미러링 · 메모 · TV · 음악 · Google Chrome
   (빈 칸)
-[코딩]   Ghostty · VS Code · Claude · ChatGPT · Slack · Notion · Figma
+[업무]   비워 둔 자리                     ← 선택(업무용 PC). 안 고르면 이 자리와 빈 칸 하나가 빠진다
+  (빈 칸)
+[코딩]   Ghostty · Orca · VS Code(있으면) · Claude · ChatGPT · Slack · Notion · Figma(선택 앱)
   (빈 칸)
 [코딩 외] Fusion · Bambu Studio          ← 선택 앱. 설치 안 했으면 이 그룹과 빈 칸이 통째로 빠진다
 ```
@@ -1355,6 +1375,19 @@ zsh -ic  'compaudit'   # 권한 경고 없어야 함
 배열 안의 `--`가 그룹 구분이고, 그 자리에 빈 칸 타일을 하나 넣는다.
 **순서와 분류는 사용자가 정한다.** 구분 칸을 넣을 때 앱을 다른 그룹으로 옮기지 말 것
 (Figma·Slack·Notion도 개발용 앱이다 — 한 번 임의로 "범용"으로 옮겼다가 되돌렸다).
+
+### 선택 옵션 — 업무용 PC 자리, TV·음악 빼기 (2026-12-29)
+
+setup.sh가 처음에 묻고 `~/.config/nounique-settings/dock.conf`에 저장한다(맥마다 다르므로 저장소에 넣지 않는다).
+
+| 값 | 1이면 |
+|---|---|
+| `DOCK_WORK_PC` | 범용 그룹 오른쪽에 빈 칸을 하나 더 넣는다. 빈 칸 두 개 사이가 회사 앱 자리다 |
+| `DOCK_HIDE_TV_MUSIC` | Apple TV·음악 아이콘을 뺀다 |
+
+- 나중에 바꾸려면 파일의 값을 고치고 `bash scripts/dock.sh`를 다시 실행한다.
+- 업무용 자리는 처음엔 비어 있어 빈 칸 두 개가 나란히 보인다. 그 사이로 앱을 끌어다 놓는다.
+  `dock.sh`를 다시 돌려도 거기 놓은 앱은 유지된다(첫 번째와 두 번째 빈 칸 사이의, 목록에 없는 앱).
 
 ### 그룹 사이 빈 칸 — `spacer-tile`
 
@@ -1565,6 +1598,7 @@ brew bundle --file=Brewfile.optional       # 선택사항, 필요한 기계에�
 | 앱 | 비고 |
 |---|---|
 | ChatGPT | 캐스크 있음. `brew bundle --file=Brewfile.optional` 로 설치 |
+| Figma | 캐스크 있음. 기본 설치였다가 선택으로 옮김(2026-12-29) |
 | KakaoTalk | **캐스크 없음.** App Store 전용 배포 |
 
 `setup.sh` 는 시작할 때(sudo 입력 전) **선택 앱을 하나씩 물어보고** 고른 것만 설치한다.
@@ -1649,7 +1683,7 @@ UUID 는 기계마다 새로 생성되므로 **이 고정은 스크립트로 다
 
 ## 22. VS Code Vim — hjkl 길게 누르면 악센트 창이 뜨는 문제 ✅
 
-**실행: [`scripts/vscode.sh`](scripts/vscode.sh)** · 확장은 [`Brewfile`](Brewfile)의 `vscode "vscodevim.vim"`
+**실행: [`scripts/vscode.sh`](scripts/vscode.sh)** · VS Code를 직접 설치한 맥에서만 (14번)
 
 증상: VSCodeVim에서 `j`를 꾹 누르면 커서가 계속 내려가지 않고 `ĵ` 같은 후보 선택창이 뜬다.
 
@@ -1925,7 +1959,7 @@ spctl -a -vv "/Applications/Google Chrome.app"
 # → accepted / source=Notarized Developer ID / origin=Developer ID Application: Google LLC (EQHXZ8M8AV)
 ```
 
-Brewfile의 다른 앱(Rectangle, Ghostty, Stats, Hidden Bar, Slack, Notion, Figma, VS Code)도
+Brewfile의 다른 앱(Rectangle, Ghostty, Orca, Stats, Hidden Bar, Slack, Notion)도
 처음 열 때 같은 창이 뜬다. 셋업 중 스크립트가 앱을 띄우면(`open -a`) 그 자리에서 뜨므로 바로 확인한다.
 프로필·로그인 정보는 `~/Library/Application Support/Google/Chrome`에 있어 앱을 지웠다 깔아도 유지됐다.
 
@@ -2124,3 +2158,13 @@ Ghostty를 꺼도 팀은 herdr 서버에서 계속 돈다. setup.sh가 자동으
 - **herdr 자체 복원은 끈다**: herdr의 에이전트 자동 복원은 고정 인자로만 재시작해서 모델과 지침이 빠진다. 복원은 `fleet resume`이 맡는다.
 - **모델이 바뀌지 않음**: OpenCode TUI에는 `--model` 옵션이 없다. 그래서 모델은 `OPENCODE_CONFIG_CONTENT` 환경변수와 `--standalone`으로 넘긴다.
 - **Claude 지침 전달**: 여러 줄 지침을 herdr 인자로 넘기면 거부된다. 그래서 `--append-system-prompt-file`로 넘긴다.
+
+---
+
+## 30. 다크 모드 ✅ (2026-12-29)
+
+**실행: [`scripts/dark-mode.sh`](scripts/dark-mode.sh)** · GUI: 시스템 설정 > 화면 모드 > 다크
+
+기본값으로 다크 모드를 쓴다. 묻지 않고 적용한다.
+`defaults`로 `AppleInterfaceStyle`만 바꾸면 다음 로그인까지 반영되지 않아 System Events로 바꾼다(바로 반영).
+"자동"이 켜져 있으면 낮에 라이트로 돌아가므로 같이 끈다.

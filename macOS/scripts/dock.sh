@@ -15,6 +15,16 @@
 
 set -euo pipefail
 
+# ── 이 맥에서 고른 Dock 옵션 ────────────────────────────────────
+# setup.sh가 처음에 묻고 이 파일에 저장한다. 나중에 dock.sh만 다시 돌려도 선택이 유지된다.
+# 바꾸려면 파일의 값을 0/1로 고치고 이 스크립트를 다시 실행한다. 파일이 없으면 둘 다 0.
+#   DOCK_WORK_PC=1        업무용 PC: 범용 그룹 오른쪽에 빈 칸을 하나 더 넣어, 회사 앱을 끌어다 놓을 자리를 만든다
+#   DOCK_HIDE_TV_MUSIC=1  Apple TV·음악 아이콘을 뺀다
+DOCK_CONF="$HOME/.config/nounique-settings/dock.conf"
+DOCK_WORK_PC=0
+DOCK_HIDE_TV_MUSIC=0
+[ -f "$DOCK_CONF" ] && . "$DOCK_CONF"
+
 # Fusion 경로: ~/Applications/Autodesk Fusion.app 은 실행기(셸 스크립트)일 뿐이고 실제 앱은
 #   ~/Library/Application Support/Autodesk/webdeploy/production/<해시>/Autodesk Fusion.app 이다.
 #   실행기를 고정하면 Fusion을 켰을 때 실제 앱 아이콘이 Dock에 하나 더 생긴다(같은 앱으로 안 묶임).
@@ -27,6 +37,7 @@ _fusion_real=$(ls -dt "$HOME/Library/Application Support/Autodesk/webdeploy/prod
 # 순서대로. 왼쪽부터 이 순서로 놓인다. (Finder는 이 앞에 자동으로 붙는다)
 # "--" 는 그룹 구분: 그 자리에 빈 칸(spacer-tile) 하나를 넣는다.
 #   범용 | 코딩 | 코딩 외
+# "--work--" 는 업무용 PC 자리: DOCK_WORK_PC=1일 때만 빈 칸을 하나 더 넣는다.
 # 그룹에 설치된 앱이 하나도 없으면 그 그룹과 구분 칸은 건너뛴다 (빈 칸이 겹치지 않게).
 APPS=(
   # ── 범용 (기본 앱 + 카카오톡 + Chrome) ──
@@ -39,9 +50,11 @@ APPS=(
   "/System/Applications/Music.app"
   "/Applications/KakaoTalk.app"
   "/Applications/Google Chrome.app"
+  --work--
   --
   # ── 코딩 (설치한 앱, 사용자가 정한 순서 그대로) ──
   "/Applications/Ghostty.app"
+  "/Applications/Orca.app"
   "/Applications/Visual Studio Code.app"
   "/Applications/Claude.app"
   "/Applications/ChatGPT.app"
@@ -54,10 +67,18 @@ APPS=(
   "/Applications/BambuStudio.app"
 )
 
+if [ "$DOCK_HIDE_TV_MUSIC" = 1 ]; then
+  KEEP=()
+  for p in "${APPS[@]}"; do
+    case "$p" in */TV.app|*/Music.app) ;; *) KEEP+=("$p") ;; esac
+  done
+  APPS=("${KEEP[@]}")
+fi
+
 # 존재하지 않는 앱은 건너뛴다 (설치 순서·선택 앱 여부에 따라 없을 수 있다)
 MISSING=()
 for p in "${APPS[@]}"; do
-  [ "$p" = "--" ] && continue
+  case "$p" in --|--work--) continue ;; esac
   [ -d "$p" ] || MISSING+=("$p")
 done
 if [ ${#MISSING[@]} -gt 0 ]; then
@@ -68,31 +89,62 @@ fi
 # 공백 → %20 (그 외 특수문자는 이 목록에 없다)
 urlencode() { printf '%s' "${1// /%20}"; }
 
-add_app() {
+add_url() {
   defaults write com.apple.dock persistent-apps -array-add "
     <dict>
       <key>tile-data</key>
       <dict>
         <key>file-data</key>
         <dict>
-          <key>_CFURLString</key><string>file://$(urlencode "$1")/</string>
+          <key>_CFURLString</key><string>$1</string>
           <key>_CFURLStringType</key><integer>15</integer>
         </dict>
       </dict>
       <key>tile-type</key><string>file-tile</string>
     </dict>"
 }
+add_app() { add_url "file://$(urlencode "$1")/"; }
 # 빈 칸. 앱 아이콘 한 칸 너비. 더 좁게 하려면 small-spacer-tile.
 add_spacer() {
   defaults write com.apple.dock persistent-apps -array-add \
     '<dict><key>tile-data</key><dict/><key>tile-type</key><string>spacer-tile</string></dict>'
 }
 
+# 업무용 PC 자리에 사용자가 끌어다 놓은 앱은 다시 만들 때도 유지한다.
+# 첫 번째와 두 번째 빈 칸 사이에 있으면서 위 목록에 없는 앱이 그것이다.
+WORK_URLS=()
+if [ "$DOCK_WORK_PC" = 1 ]; then
+  known=" "
+  for p in "${APPS[@]}"; do known="$known$(urlencode "file://$p/") "; done
+  cur=$(mktemp -t dock)
+  defaults export com.apple.dock "$cur"
+  i=0; gaps=0
+  while t=$(/usr/libexec/PlistBuddy -c "Print :persistent-apps:$i:tile-type" "$cur" 2>/dev/null); do
+    if [ "$t" = "spacer-tile" ]; then
+      gaps=$((gaps + 1))
+      [ $gaps -ge 2 ] && break
+    elif [ $gaps -eq 1 ]; then
+      u=$(/usr/libexec/PlistBuddy -c "Print :persistent-apps:$i:tile-data:file-data:_CFURLString" "$cur" 2>/dev/null || true)
+      case "$known" in *" $u "*) ;; *) [ -n "$u" ] && WORK_URLS+=("$u") ;; esac
+    fi
+    i=$((i + 1))
+  done
+  rm -f "$cur"
+fi
+
 defaults write com.apple.dock persistent-apps -array
 
 placed=0        # 지금까지 놓은 앱 수
 pending_gap=0   # 다음 앱 앞에 빈 칸을 넣어야 하는지
 for p in "${APPS[@]}"; do
+  if [ "$p" = "--work--" ]; then
+    if [ "$DOCK_WORK_PC" = 1 ]; then
+      add_spacer
+      # macOS 기본 bash 3.2는 set -u에서 빈 배열을 펼치면 오류가 나므로 개수를 먼저 본다
+      if [ ${#WORK_URLS[@]} -gt 0 ]; then for u in "${WORK_URLS[@]}"; do add_url "$u"; done; fi
+    fi
+    continue
+  fi
   if [ "$p" = "--" ]; then
     [ $placed -gt 0 ] && pending_gap=1
     continue
@@ -142,4 +194,5 @@ sleep 3
 # grep 패턴 주의: `_CFURLString` 은 `_CFURLStringType` 에도 걸려 두 배로 세어진다.
 N=$(defaults read com.apple.dock persistent-apps 2>/dev/null | grep -c '_CFURLString"')
 G=$(defaults read com.apple.dock persistent-apps 2>/dev/null | grep -c 'spacer-tile')
+[ "$DOCK_WORK_PC" = 1 ] && echo "    업무용 PC 자리: 첫 번째와 두 번째 빈 칸 사이 (끌어다 놓은 앱 ${#WORK_URLS[@]}개 유지)"
 echo "    Dock 재구성 완료 (앱 ${N}개 + Finder, 구분 칸 ${G}개)"

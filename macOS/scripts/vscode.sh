@@ -14,6 +14,9 @@
 
 set -euo pipefail
 
+# VS Code는 기본 설치에서 빠졌다(2026-12-29, Orca로 대체). 직접 설치한 맥에서만 적용한다.
+[ -d "/Applications/Visual Studio Code.app" ] || { echo "    VS Code 없음 — 건너뜀"; exit 0; }
+
 defaults write com.microsoft.VSCode ApplePressAndHoldEnabled -bool false
 echo "    VS Code 길게 누르기(악센트 창): $(defaults read com.microsoft.VSCode ApplePressAndHoldEnabled) (0 = 꺼짐 → 키 반복)"
 
