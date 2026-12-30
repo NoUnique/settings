@@ -751,10 +751,14 @@ macOS에서 켜는 것과 별개로, 무엇에 알림이 올지는 각 앱 안�
 
 | 앱 | 기준 | 하는 법 |
 |---|---|---|
-| Slack | 멘션과 DM만 | Preferences > Notifications > What to notify you about = **Mentions and direct messages**, **Thread replies 끔**. 로그 채널도 이 기준이면 멘션 없이는 알림이 안 오므로 채널별로 손대지 않는다. DM만 따로 빼는 항목은 없다. 계정 설정이라 휴대폰에도 적용될 수 있다 |
+| Slack | 멘션과 DM만 | Preferences > Notifications > What to notify you about = **Mentions and direct messages**, **Thread replies 끔**. 로그 채널은 **음소거**한다(아래). DM만 따로 빼는 항목은 없다. 계정 설정이라 휴대폰에도 적용될 수 있다 |
 | LINE | 참여한 채팅 모두 | 설정 > 알림: 알림 배너·새로운 대화 수신 시 알림 켬. macOS 알림이 꺼져 있으면 왼쪽 아래 스피커가 음소거로 보인다 |
 | WORKS | 고정한 방과 5명 이하 방, 1:1은 **모든 메시지** / 나머지 단체방은 **멘션된 메시지** | 방 오른쪽 클릭 > 알림 설정. 전체 설정이 없어 방마다 바꾼다 → [`tools/works-group-alerts.swift`](tools/works-group-alerts.swift) |
 
+- Slack 로그 채널 음소거 (2026-12-31): 새 메시지가 와도 채널 이름이 굵어지지 않는다. 채널 오른쪽 클릭 > Mute channel.
+  먼저 Preferences > Home > Sidebar Organization의 **Hide muted channels from your sidebar를 끈다.** 켜져 있으면 메뉴가
+  "Mute and hide"로 나오고 음소거한 채널이 목록에서 사라진다.
+- Slack에 채널별 자동 스크롤 설정은 없다. 여는 위치는 Preferences > Mark as read에서 모든 채널에 한꺼번에 정한다(바꾸지 않음).
 - WORKS에 새 단체방이 생기거나 고정을 바꾸면 도구를 다시 돌린다. 방 하나에 2~3초, 목록을 읽는 데 10초쯤 걸린다.
 - WORKS 방 제목 옆 스피커 표시가 "멘션된 메시지" 상태다.
 - WORKS 오른쪽 클릭 메뉴에는 "나가기"도 있다. 좌표만 믿고 누르지 말고 항목 이름을 확인할 것(도구는 이름으로 찾는다).
