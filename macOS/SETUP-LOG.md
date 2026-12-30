@@ -728,11 +728,39 @@ caffeinate -is <명령>  # 그 명령이 도는 동안만
 
 ---
 
-## 11. 알림 전부 끄기 ✅
+## 11. 알림 — 전부 끄고, 받을 앱만 켜기 ✅
 
-**실행: [`scripts/notifications-off.sh`](scripts/notifications-off.sh)**
+**실행: [`scripts/notifications.sh`](scripts/notifications.sh)** (예전 이름 `notifications-off.sh`)
 
-방침: 보안에 치명적인 것이 아니면 알림은 전부 끈다.
+방침: 보안에 치명적인 것이 아니면 알림은 전부 끈다. **Claude·Orca는 켜 두고, 업무용 PC는 Slack·WORKS·LINE도 켠다.**
+처음 세팅 때만이 아니라 **수시로 조정 요청이 올 수 있다.** 앱 하나만 바꿀 때는 `on`/`off`를 쓴다.
+
+```bash
+scripts/notifications.sh list            # 지금 상태만 보기
+scripts/notifications.sh on Slack LINE   # 이 앱만 켬
+scripts/notifications.sh off Notion      # 이 앱만 끔
+scripts/notifications.sh                 # 기준대로 전부 맞춤
+```
+
+기준은 `~/.config/nounique-settings/notifications.conf`에서 바꾼다. `NOTIFY_ON`은 켤 앱, `NOTIFY_LEAVE`는 건드리지 않을 앱(회사 보안 프로그램 등).
+
+### 업무용 PC: 앱 안에서 정하는 기준 (2026-12-30)
+
+macOS에서 켜는 것과 별개로, 무엇에 알림이 올지는 각 앱 안에서 정한다. **앱 안의 기준을 먼저 바꾸고 macOS 알림을 켠다.**
+단 WORKS는 macOS 알림이 꺼져 있으면 방별 설정 창이 안 떠서 macOS를 먼저 켠다.
+
+| 앱 | 기준 | 하는 법 |
+|---|---|---|
+| Slack | 멘션과 DM만 | Preferences > Notifications > What to notify you about = **Mentions and direct messages**, **Thread replies 끔**. 로그 채널도 이 기준이면 멘션 없이는 알림이 안 오므로 채널별로 손대지 않는다. DM만 따로 빼는 항목은 없다. 계정 설정이라 휴대폰에도 적용될 수 있다 |
+| LINE | 참여한 채팅 모두 | 설정 > 알림: 알림 배너·새로운 대화 수신 시 알림 켬. macOS 알림이 꺼져 있으면 왼쪽 아래 스피커가 음소거로 보인다 |
+| WORKS | 고정한 방과 5명 이하 방, 1:1은 **모든 메시지** / 나머지 단체방은 **멘션된 메시지** | 방 오른쪽 클릭 > 알림 설정. 전체 설정이 없어 방마다 바꾼다 → [`tools/works-group-alerts.swift`](tools/works-group-alerts.swift) |
+
+- WORKS에 새 단체방이 생기거나 고정을 바꾸면 도구를 다시 돌린다. 방 하나에 2~3초, 목록을 읽는 데 10초쯤 걸린다.
+- WORKS 방 제목 옆 스피커 표시가 "멘션된 메시지" 상태다.
+- WORKS 오른쪽 클릭 메뉴에는 "나가기"도 있다. 좌표만 믿고 누르지 말고 항목 이름을 확인할 것(도구는 이름으로 찾는다).
+- **Claude**: 세 앱 모두 화면을 써야 한다. 사용자가 작업 중이면 먼저 물어볼 것.
+
+### 처음 세팅 때 (개인용)
 
 13개 앱 전부 `알림 허용` 해제:
 나의 찾기 · 메시지 · 스크린 타임 · 지갑 · 팁 · 홈 · Claude · FaceTime · Finder ·
@@ -1991,7 +2019,7 @@ git remote set-url origin git@github.com:NoUnique/settings.git
 - 손쉬운 사용은 소문자 `claude`를 켜면 바로 반영됐다.
 - 화면 기록은 `screencapture`가 실패만 하고 **요청 창을 띄우지 않아** 목록에 `claude`가 나타나지 않았다.
   `+`로 `claude.app`을 직접 추가하고 Claude 앱을 재시작해야 했다.
-- 권한 없이 `setup.sh`를 돌리면 `notifications-off.sh`가 `-1719`(보조 접근 불허)로 실패하고
+- 권한 없이 `setup.sh`를 돌리면 `notifications.sh`가 `-1719`(보조 접근 불허)로 실패하고
   `notifications-clear.sh`도 경고만 내고 지나간다. **setup.sh는 실패해도 멈추지 않으므로**
   권한을 켠 뒤 두 스크립트를 다시 돌렸다.
 
