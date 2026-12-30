@@ -18,7 +18,7 @@ cask "rectangle"             # 창 배치. 설정은 scripts/rectangle.sh
 cask "ghostty"               # 터미널. 설정은 scripts/ghostty.sh + config/ghostty/config
 # Orca(ADE). ⚠️ 그냥 "orca"는 이름만 같은 Plotly 차트 도구다. 반드시 stablyai/orca/orca 로 쓸 것.
 # trusted: 공식 homebrew/cask가 아닌 제작사 tap이라 신뢰를 명시해야 brew bundle이 묻지 않고 설치한다.
-cask "stablyai/orca/orca", trusted: true   # 에이전트 개발 환경. VS Code 대신 쓴다. `orca` CLI도 링크된다
+cask "stablyai/orca/orca", trusted: true   # 에이전트 개발 환경. VS Code 대신 쓴다. `orca` CLI도 링크된다. 편집기는 항상 Vim 모드로 (SETUP-LOG 14번)
 cask "stats"                 # 메뉴 막대 CPU/GPU/메모리 모니터. 설정은 scripts/stats.sh
 cask "hiddenbar"             # 메뉴 막대 아이콘 접기/펴기. 설정은 scripts/hiddenbar.sh
 cask "tailscale-app"         # VPN(메시). 설치에 관리자 암호 필요(pkg). Dock에는 안 넣고 메뉴 막대에 항상 보인다. 설정은 scripts/tailscale.sh

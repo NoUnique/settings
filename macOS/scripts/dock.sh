@@ -110,26 +110,50 @@ add_spacer() {
     '<dict><key>tile-data</key><dict/><key>tile-type</key><string>spacer-tile</string></dict>'
 }
 
-# 업무용 PC 자리에 사용자가 끌어다 놓은 앱은 다시 만들 때도 유지한다.
-# 첫 번째와 두 번째 빈 칸 사이에 있으면서 위 목록에 없는 앱이 그것이다.
+# 업무용 PC 자리에 사용자가 끌어다 놓은 앱은 다시 만들 때도 유지한다 (DOCK_WORK_PC=1일 때만).
+# 첫 번째와 두 번째 빈 칸 사이에 있는 앱이 그것이다. 위 목록에 있는 앱(예: Slack)을 옮겨 둔 경우에는
+# 업무용 자리에 두고 원래 그룹에서는 뺀다. 개인용 맥에서는 이 부분이 돌지 않아 위 목록 순서 그대로다.
 WORK_URLS=()
 if [ "$DOCK_WORK_PC" = 1 ]; then
-  known=" "
-  for p in "${APPS[@]}"; do known="$known$(urlencode "file://$p/") "; done
+  known=" "; coding=" "; g=0
+  for p in "${APPS[@]}"; do
+    [ "$p" = "--" ] && { g=$((g + 1)); continue; }
+    known="$known$(urlencode "file://$p/") "
+    [ $g -eq 1 ] && coding="$coding$(urlencode "file://$p/") "
+  done
   cur=$(mktemp -t dock)
   defaults export com.apple.dock "$cur"
-  i=0; gaps=0
+  i=0; gaps=0; has_work=0; FOUND=()
   while t=$(/usr/libexec/PlistBuddy -c "Print :persistent-apps:$i:tile-type" "$cur" 2>/dev/null); do
     if [ "$t" = "spacer-tile" ]; then
       gaps=$((gaps + 1))
-      [ $gaps -ge 2 ] && break
-    elif [ $gaps -eq 1 ]; then
+    else
       u=$(/usr/libexec/PlistBuddy -c "Print :persistent-apps:$i:tile-data:file-data:_CFURLString" "$cur" 2>/dev/null || true)
-      case "$known" in *" $u "*) ;; *) [ -n "$u" ] && WORK_URLS+=("$u") ;; esac
+      if [ $gaps -eq 1 ]; then
+        [ -n "$u" ] && FOUND+=("$u")
+      elif [ $gaps -ge 2 ]; then
+        # 두 번째 빈 칸 뒤에 코딩 그룹 앱이 있어야 업무용 자리가 이미 있는 Dock이다.
+        # 없으면 첫 빈 칸 뒤가 코딩 그룹이므로(옵션을 처음 켠 경우) 목록에 있는 앱을 업무용으로 오해하지 않는다.
+        case "$coding" in *" $u "*) has_work=1 ;; esac
+      fi
     fi
     i=$((i + 1))
   done
   rm -f "$cur"
+  if [ ${#FOUND[@]} -gt 0 ]; then
+    for u in "${FOUND[@]}"; do
+      case "$known" in *" $u "*) [ $has_work = 1 ] || continue ;; esac
+      WORK_URLS+=("$u")
+    done
+  fi
+  if [ ${#WORK_URLS[@]} -gt 0 ]; then
+    moved=" ${WORK_URLS[*]} "
+    KEEP=()
+    for p in "${APPS[@]}"; do
+      case "$moved" in *" $(urlencode "file://$p/") "*) ;; *) KEEP+=("$p") ;; esac
+    done
+    APPS=("${KEEP[@]}")
+  fi
 fi
 
 defaults write com.apple.dock persistent-apps -array

@@ -75,6 +75,7 @@ cat <<EOF
    11) Slack 로그인 → 환경설정(⌘,) > 모양에서 색상 모드 "시스템" (다크 모드가 자동으로 따라오지 않는다)
    12) CLI 로그인: 터미널에서 claude, codex 를 한 번씩 실행 (브라우저 인증)
    13) Tailscale 로그인: 메뉴 막대 아이콘에서 (브라우저 인증). 회사 맥이면 개인 VPN 허용 여부 먼저 확인
+   14) Orca: 설정 > 일반 > 편집기 및 Diff > 편집기 키바인딩을 Vim으로 (Claude가 처리)
 EOF
 
 step "선택 — 여기서 전부 정한다"
@@ -218,6 +219,8 @@ cat <<EOF
 
   6) Tailscale 로그인 — 안내 창에서 Sign in to your network (브라우저 인증, 다른 기기와 같은 계정)
        마지막 화면에서 "Menu bar only" 선택
+
+  7) Orca 편집기를 Vim 모드로 — 설정(⌘,) > 일반 > 편집기 및 Diff > 편집기 키바인딩 > Vim
 
   ※ 위 "앱 권한" 단계에서 ⚠️가 나왔으면: bash grant-permissions.sh 다시 실행
 EOF

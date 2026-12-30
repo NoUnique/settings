@@ -1017,17 +1017,33 @@ GUI 경로는 시스템 설정 > 제어 센터 > 배터리 > 백분율 보기.
 
 ---
 
-## 14. VS Code + Claude Code 확장 — 기본 설치에서 제외 (2026-12-29, Orca로 대체)
+## 14. Orca (편집기는 항상 Vim 모드) · VS Code는 선택 ✅
 
-> **지금은 VS Code 대신 Orca를 기본으로 설치한다.** `Brewfile`에서 VS Code와 확장 3개를 뺐다.
-> 직접 설치한 맥에서는 `scripts/vscode.sh`와 Dock 항목이 그대로 동작하고, 없으면 건너뛴다. 아래는 당시 기록이다.
+> **기본은 Orca다. VS Code는 선택 앱**(`Brewfile.optional`, setup.sh가 y/N으로 묻는다).
+> 2026-12-29에 Orca로 대체했다가 "Orca가 있어도 필요하다"며 필수로 되돌렸고, 12-30에 Orca 내장 편집기에
+> Vim 모드가 있는 것을 확인하고 다시 선택으로 바꿨다. 설치한 맥에서는 `scripts/vscode.sh`와 Dock 항목이
+> 그대로 동작하고, 없으면 건너뛴다. "VS Code" 아래의 내용은 고른 맥에서만 본다.
 >
 > **Orca(ADE)** — `cask "stablyai/orca/orca", trusted: true`
 > - 함정: Homebrew 공식 캐스크 `orca`는 이름만 같은 **Plotly 차트 도구**다. 제작사 tap 경로를 끝까지 써야 한다.
 > - 서명 확인: `spctl -a -vv /Applications/Orca.app` → Notarized / Developer ID Application: Lovecast LLC (6CX3WHS9HZ)
 > - Dock 위치는 Ghostty 바로 오른쪽 (17번).
 
-**[`Brewfile`](Brewfile)에 선언** — 별도 스크립트가 필요 없다.
+### Orca 편집기는 항상 Vim 모드로 (2026-12-30)
+
+기본값은 꺼짐이다. **새 맥마다 켠다.** 설정(`⌘,`) → 일반 → 편집기 및 Diff → **편집기 키바인딩 → Vim**.
+또는 파일을 연 상태에서 편집기 오른쪽 위 `…` → **Vim 모드**. 같은 설정이고, 한 번 켜면 모든 파일에 적용되고 재시작해도 유지된다.
+
+- 1.4.326에 들어 있다. [2026-12-12에 추가된 기능](https://github.com/stablyai/orca/pull/65094)이라 오래된 버전이면 먼저 업데이트한다.
+- `defaults`나 설정 파일, `orca` CLI로 켜는 방법은 찾지 못했다 → 화면에서 켠다. 버튼이 접근성으로 읽히지 않아 스크린샷을 보고 좌표로 눌러야 한다. 앱의 DB(`profile-state.db`)를 직접 고치지 말 것.
+- 되는 것: 일반 파일과 편집 가능한 diff에서 이동·입력·비주얼 모드, 검색, `:w` 저장.
+- 아직 안 되는 것: `:q`·`:wq`, `jj`로 빠져나오기, `y`로 맥 클립보드에 복사(`⌘C`를 쓴다), 읽기 전용 화면, 서식 있는 마크다운 편집기, 채팅 입력창.
+- 길게 눌러 반복 입력(`j` 등)은 `scripts/keyboard-repeat.sh`가 전역으로 켠다.
+- **Claude가 켤 때**: 사용자가 다른 앱에 글을 쓰고 있으면 창을 앞으로 가져오지 말고 먼저 물어볼 것.
+
+### VS Code (선택)
+
+**당시 [`Brewfile`](Brewfile)에 선언한 내용**(지금은 cask가 `Brewfile.optional`에 있고, 확장은 필요할 때 직접 설치한다):
 
 ```ruby
 cask "visual-studio-code"
@@ -1060,6 +1076,9 @@ VS Code를 처음 열면 세 화면이 순서대로 뜬다. 전부 GUI 클릭이
 | `Sign in to use GitHub Copilot` | **Continue without Signing In** — 승인이 아니라 거절이라 자동 처리 가능 |
 | 테마 선택 (`Make It Yours`) | 기본값 `Dark 2026` 유지 → Continue |
 | `Build with AI Agents` | Get Started |
+
+1.151.1(2026-12-29)에서는 두 화면으로 줄었다: Continue without Signing In → `Dark 2026` 확인, **Get Started**.
+창이 외장 모니터에 뜨면 메인 화면으로 옮긴 뒤 누른다(음수 좌표에서는 `cliclick`이 빗나간다).
 
 ### 남는 수동 단계: Claude Code 로그인
 
@@ -1389,7 +1408,7 @@ zsh -ic  'compaudit'   # 권한 경고 없어야 함
   (빈 칸)
 [업무]   비워 둔 자리                     ← 선택(업무용 PC). 안 고르면 이 자리와 빈 칸 하나가 빠진다
   (빈 칸)
-[코딩]   Ghostty · Orca · VS Code(있으면) · Claude · ChatGPT · Slack · Notion · Figma(선택 앱)
+[코딩]   Ghostty · Orca · VS Code(선택 앱) · Claude · ChatGPT · Slack · Notion · Figma(선택 앱)
   (빈 칸)
 [코딩 외] Fusion · Bambu Studio          ← 선택 앱. 설치 안 했으면 이 그룹과 빈 칸이 통째로 빠진다
 ```
@@ -1410,7 +1429,9 @@ setup.sh가 처음에 묻고 `~/.config/nounique-settings/dock.conf`에 저장�
 
 - 나중에 바꾸려면 파일의 값을 고치고 `bash scripts/dock.sh`를 다시 실행한다.
 - 업무용 자리는 처음엔 비어 있어 빈 칸 두 개가 나란히 보인다. 그 사이로 앱을 끌어다 놓는다.
-  `dock.sh`를 다시 돌려도 거기 놓은 앱은 유지된다(첫 번째와 두 번째 빈 칸 사이의, 목록에 없는 앱).
+  `dock.sh`를 다시 돌려도 거기 놓은 앱은 유지된다(첫 번째와 두 번째 빈 칸 사이의 앱).
+- Slack처럼 원래 코딩 그룹에 있는 앱을 업무용 자리로 옮기면 그 자리에 남고 코딩 그룹에서는 빠진다.
+  **업무용 PC(`DOCK_WORK_PC=1`)에서만** 그렇다. 개인용 맥에서는 항상 위 목록 순서대로 놓인다.
 
 ### 그룹 사이 빈 칸 — `spacer-tile`
 
@@ -1706,7 +1727,7 @@ UUID 는 기계마다 새로 생성되므로 **이 고정은 스크립트로 다
 
 ## 22. VS Code Vim — hjkl 길게 누르면 악센트 창이 뜨는 문제 ✅
 
-**실행: [`scripts/vscode.sh`](scripts/vscode.sh)** · VS Code를 직접 설치한 맥에서만 (14번)
+**실행: [`scripts/vscode.sh`](scripts/vscode.sh)** · VS Code를 고른 맥에서만 (14번)
 
 증상: VSCodeVim에서 `j`를 꾹 누르면 커서가 계속 내려가지 않고 `ĵ` 같은 후보 선택창이 뜬다.
 
@@ -2225,7 +2246,7 @@ brew install --cask claude-code codex     # setup.sh는 Brewfile로 설치한다
 - 스스로 업데이트하지 않는다: `brew upgrade --cask claude-code codex`
 - Claude 데스크탑 앱에 들어 있는 `claude`와는 별개의 설치다. 설정 폴더 `~/.claude`는 같이 쓴다.
 - `codex`는 zsh 자동완성도 설치한다. 바로 안 되면 `rm -f ~/.zcompdump* && exec zsh` (16번).
-- 기존 VS Code 확장(14번)은 VS Code와 함께 기본 설치에서 빠졌고, 이 CLI들이 대신한다.
+- VS Code 확장(14번)과는 별개의 설치다. VS Code는 선택 앱이고, 이 CLI들은 기본으로 설치한다.
 
 ---
 
