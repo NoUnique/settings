@@ -18,7 +18,7 @@ pkill -x Tailscale 2>/dev/null || true
 sleep 1
 
 # 위치: 오른쪽 끝에서 잰 거리(scripts/menubar.sh 참고). 값이 작을수록 오른쪽.
-#   Stats(359) < Tailscale(362) < Hidden Bar 화살표(365) < 구분선(372)
+#   Stats(359) < Tailscale(362) < Hidden Bar 화살표(700). 접어도 보이게 고정하는 것은 scripts/hiddenbar.sh
 #   → 구분선 오른쪽이라 접어도 숨지 않는다
 defaults write "$D" "NSStatusItem Preferred Position Item-0" -float 362
 

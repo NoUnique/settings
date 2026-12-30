@@ -1882,20 +1882,38 @@ Hidden Bar가 띄우는 아이콘 두 개:
 | 항목 | 값 |
 |---|---|
 | Stats | 359 |
-| Tailscale | 362 — 화살표보다 오른쪽이라 접어도 보인다 (32번) |
-| 화살표 | 365 |
-| 구분선 | 372 |
+| Tailscale | 362 (32번) |
+| 화살표 | 700 — 365였는데 27.3에서 Stats 오른쪽으로 가서 키웠다 (2026-12-30) |
+| 구분선 | 707 (macOS 27에서는 쓰지 않는다. 화살표가 경계다) |
 
 옵션 (`com.dwarvesv.minimalbar`):
 
 | 키 | 값 | 비고 |
 |---|---|---|
-| `isAutoStart` | true | 로그인 시 시작. 앱이 시작할 때 이 값을 보고 스스로 등록한다(SMAppService). Stats와 달리 셸에서 값만 써도 된다 |
+| `isAutoStart` | true | 로그인 시 시작. 이것만으로는 macOS 업데이트 재시동 뒤 안 켜진 적이 있어(2026-12-30) 로그인 항목에도 등록한다 |
 | `isShowPreferences` | false | 기본값 true면 실행할 때마다 설정 창이 뜬다 |
 | `isAutoHide` / `numberOfSecondForAutoHide` | 앱 기본값 (켬 / 10초) | 펼친 뒤 10초 지나면 다시 접힘 |
 | `hoverToExpand` | 앱 기본값 (끔) | 클릭해야 펼침 |
+| `newAppDefaultSection` | 2 | 처음 보는 앱은 숨김 (0=물어보기, 1=보임) |
+| `pinnedSections` | 앱별 0/1 | 0=보임, 1=숨김. Stats·Tailscale만 0, 나머지 타사 앱은 1 |
+| `pinnedDragLocks` | 앱 목록 | 설정의 "드래그 무시". 여기 없으면 화살표 오른쪽 아이콘이 다시 "보임"으로 돌아간다 |
 
 기본값은 소스(`dwarvesf/hidden`의 `AppDelegate.defaultPreferenceValues`)에서 확인했다.
+
+### macOS 27.3부터 달라진 것 (2026-12-30)
+
+증상: 27.3.1 업데이트 뒤 화살표가 `‹`에서 `«`로 바뀌고 Tailscale이 사라졌다. `«`는 Hidden Bar가 아니라 **macOS의 넘침 버튼**이고,
+Hidden Bar는 꺼져 있었다. `«`는 자리가 모자랄 때만 나오고 넣을 앱을 고를 수 없어서 Hidden Bar를 대신하지 못한다.
+
+1. **권한이 필요하다.** 시스템 설정 > 개인정보 보호 및 보안 > **시스템 및 앱 보호 기능 오버라이드** > `+` > Hidden Bar >
+   "시스템 보호 기능 오버라이드" > 다섯 줄 모두 "확인" > 허용 > Touch ID(사람). 권한 없이 켜면 접히지 않고 Stats까지 사라진다.
+   - 27.3에서 손쉬운 사용 권한이 이쪽으로 옮겨졌다. 모든 데이터 접근과 Mac 전체 제어를 허용하는 넓은 권한이므로 **Claude는 사용자가 켜라고 할 때만** 누른다.
+   - Ghostty·Rectangle·KeyMap은 업데이트 뒤 이 목록에 그대로 있었다. 새 맥(27.3 이상)에서 `grant-permissions.sh`가 이 화면을 처리하는지는 확인하지 못했다.
+   - 화면 열기: `open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility"`
+2. **앱별로 숨긴다.** 자리로 구분하던 방식이 아니다. `scripts/hiddenbar.sh`가 Stats·Tailscale만 보임으로, 나머지는 숨김으로 고정한다.
+   새 앱을 깐 뒤 아이콘이 계속 보이면 스크립트를 다시 돌린다.
+3. 펼치면 자리가 모자라 화살표와 일부 아이콘이 `«` 안으로 들어갈 수 있다. 10초 뒤 저절로 접힌다. 처음 한 번은 안내 풍선 때문에 안 접힐 수 있다.
+4. ⚠️ **27.4 베타에서는 숨기기가 막혔다** ([#646](https://github.com/consolelabs/hidden/issues/646)). 27.4로 올리기 전에 이 이슈를 확인할 것.
 
 **메모**
 - 처음 실행하면 접힌 상태로 시작한다. 실행 직후 스크린샷에 화살표가 안 보여도 몇 초 뒤 다시 찍으면 보인다.
@@ -2256,7 +2274,7 @@ brew install --cask claude-code codex     # setup.sh는 Brewfile로 설치한다
 
 | 키 (`io.tailscale.ipn.macsys`) | 값 | 비고 |
 |---|---|---|
-| `NSStatusItem Preferred Position Item-0` | 362 | Stats(359)와 Hidden Bar 화살표(365) 사이. 구분선 오른쪽이라 접어도 보인다 |
+| `NSStatusItem Preferred Position Item-0` | 362 | Stats(359)와 Hidden Bar 화살표(700) 사이. 접어도 보이는 것은 24번의 앱별 고정 덕분이다 |
 | `HideDockIcon` | true | **창이 모두 닫혔을 때만** 숨긴다. 로그인 안내 창이 떠 있으면 Dock에 보이는 게 정상 |
 | `TailscaleStartOnLogin` | true | 로그인 시 시작. 앱이 스스로 등록한다 |
 
