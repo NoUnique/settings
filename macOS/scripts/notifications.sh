@@ -5,10 +5,13 @@
 #   scripts/notifications.sh list            지금 상태만 보기 (바꾸지 않음)
 #   scripts/notifications.sh on  Slack LINE  이 앱만 켬 (나머지는 그대로)
 #   scripts/notifications.sh off Notion      이 앱만 끔 (나머지는 그대로)
+#   scripts/notifications.sh iphone          iPhone 미러링 알림만 끔 (기준대로 맞출 때도 같이 끈다)
 #
 # 받을 앱: ~/.config/nounique-settings/notifications.conf 의 NOTIFY_ON="앱,앱"
 #   NOTIFY_LEAVE="앱,앱" 은 기준대로 맞출 때도 건드리지 않을 앱 (회사 보안 프로그램 등).
 #   파일이 없으면 Claude,Orca,ChatGPT(데스크탑 앱). 업무용 PC(dock.conf의 DOCK_WORK_PC=1)는 여기에 Slack,WORKS,LINE을 더한다.
+# iPhone 미러링 알림: 휴대폰 알림이 맥에도 뜨는 기능("iPhone으로부터의 알림 허용")을 끈다.
+#   iPhone 미러링을 연결한 맥에만 나오는 항목이다. 없으면 건너뛰므로, 연결한 뒤 iphone 으로 다시 실행한다.
 # 여기서 다루는 것은 macOS의 "알림 허용"뿐이다. "멘션만" 같은 기준은 각 앱 안의 설정이다 (SETUP-LOG 11번).
 #
 # 왜 GUI 자동화인가: 알림 설정은 CLI가 없고, 저장 파일은 macOS가 읽기를 막는다.
@@ -32,15 +35,50 @@ case "$MODE" in
     # shellcheck disable=SC1091
     [ -f "$CONF/notifications.conf" ] && . "$CONF/notifications.conf"
     NAMES="$NOTIFY_ON" ;;
-  list) NAMES="" ;;
+  list|iphone) NAMES="" ;;
   on|off)
     [ $# -gt 0 ] || { echo "앱 이름이 필요하다. 예: $0 $MODE Slack"; exit 2; }
     NAMES=$(IFS=,; echo "$*") ;;
-  *) echo "사용법: $0 [list | on 앱... | off 앱...]"; exit 2 ;;
+  *) echo "사용법: $0 [list | on 앱... | off 앱... | iphone]"; exit 2 ;;
 esac
 
 open "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
 sleep 3
+
+# iPhone 미러링 알림 끄기 (list에서는 상태만 본다)
+iphone_notifications() {
+  osascript - "$MODE" <<'APPLESCRIPT'
+on findToggle()
+  tell application "System Events" to tell process "System Settings"
+    set p to scroll area 1 of group 1 of group 3 of splitter group 1 of group 1 of front window
+    repeat with g in (groups of p)
+      repeat with c in (checkboxes of g)
+        try
+          if (name of c) is in {"iPhone으로부터의 알림 허용", "Allow notifications from iPhone"} then return contents of c
+        end try
+      end repeat
+    end repeat
+  end tell
+  return missing value
+end findToggle
+
+on run {mode}
+  set cb to my findToggle()
+  if cb is missing value then return "    iPhone 미러링 알림 : 항목 없음 (iPhone 미러링을 연결한 뒤 다시 실행: scripts/notifications.sh iphone)"
+  tell application "System Events" to set v0 to value of cb
+  if v0 is 0 then return "    iPhone 미러링 알림 : 꺼짐"
+  if mode is "list" then return "    iPhone 미러링 알림 : 켜짐"
+  tell application "System Events" to click cb
+  delay 0.5
+  set cb to my findToggle()
+  tell application "System Events" to set v1 to value of cb
+  if v1 is 0 then return "    iPhone 미러링 알림 : 켜짐 → 끔"
+  return "    iPhone 미러링 알림 : 켜짐 (바꾸지 못함)"
+end run
+APPLESCRIPT
+}
+case "$MODE" in policy|list|iphone) iphone_notifications || true ;; esac
+[ "$MODE" = iphone ] && exit 0
 
 osascript - "$MODE" "$NAMES" "$NOTIFY_LEAVE" <<'APPLESCRIPT'
 on pane()

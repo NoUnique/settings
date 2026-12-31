@@ -740,9 +740,17 @@ scripts/notifications.sh list            # 지금 상태만 보기
 scripts/notifications.sh on Slack LINE   # 이 앱만 켬
 scripts/notifications.sh off Notion      # 이 앱만 끔
 scripts/notifications.sh                 # 기준대로 전부 맞춤
+scripts/notifications.sh iphone          # iPhone 미러링 알림만 끔
 ```
 
 기준은 `~/.config/nounique-settings/notifications.conf`에서 바꾼다. `NOTIFY_ON`은 켤 앱, `NOTIFY_LEAVE`는 건드리지 않을 앱(회사 보안 프로그램 등).
+
+### iPhone 미러링 알림 끄기 (2027-01-01)
+
+휴대폰 알림이 맥에도 겹쳐 뜨지 않게 시스템 설정 > 알림의 **iPhone으로부터의 알림 허용**을 끈다. 기준대로 맞출 때 같이 처리한다.
+
+- 이 항목은 iPhone 미러링을 연결하기 전에는 보이지 않았다. **연결한 뒤 `scripts/notifications.sh iphone`을 한 번 실행한다.**
+- ⚠️ 항목이 없을 때 건너뛰는 것까지만 확인했다. 실제로 끄는 동작은 연결된 맥에서 확인할 것.
 
 ### 업무용 PC: 앱 안에서 정하는 기준 (2026-12-30)
 
