@@ -732,7 +732,7 @@ caffeinate -is <명령>  # 그 명령이 도는 동안만
 
 **실행: [`scripts/notifications.sh`](scripts/notifications.sh)** (예전 이름 `notifications-off.sh`)
 
-방침: 보안에 치명적인 것이 아니면 알림은 전부 끈다. **Claude·Orca는 켜 두고, 업무용 PC는 Slack·WORKS·LINE도 켠다.**
+방침: 보안에 치명적인 것이 아니면 알림은 전부 끈다. **Claude·Orca·ChatGPT(데스크탑 앱)는 켜 두고, 업무용 PC는 Slack·WORKS·LINE도 켠다.**
 처음 세팅 때만이 아니라 **수시로 조정 요청이 올 수 있다.** 앱 하나만 바꿀 때는 `on`/`off`를 쓴다.
 
 ```bash

@@ -8,7 +8,7 @@
 #
 # 받을 앱: ~/.config/nounique-settings/notifications.conf 의 NOTIFY_ON="앱,앱"
 #   NOTIFY_LEAVE="앱,앱" 은 기준대로 맞출 때도 건드리지 않을 앱 (회사 보안 프로그램 등).
-#   파일이 없으면 Claude,Orca. 업무용 PC(dock.conf의 DOCK_WORK_PC=1)는 여기에 Slack,WORKS,LINE을 더한다.
+#   파일이 없으면 Claude,Orca,ChatGPT(데스크탑 앱). 업무용 PC(dock.conf의 DOCK_WORK_PC=1)는 여기에 Slack,WORKS,LINE을 더한다.
 # 여기서 다루는 것은 macOS의 "알림 허용"뿐이다. "멘션만" 같은 기준은 각 앱 안의 설정이다 (SETUP-LOG 11번).
 #
 # 왜 GUI 자동화인가: 알림 설정은 CLI가 없고, 저장 파일은 macOS가 읽기를 막는다.
@@ -25,7 +25,7 @@ NOTIFY_LEAVE=""
 MODE="${1:-policy}"; [ $# -gt 0 ] && shift
 case "$MODE" in
   policy)
-    DOCK_WORK_PC=0; NOTIFY_ON="Claude,Orca"; NOTIFY_LEAVE=""
+    DOCK_WORK_PC=0; NOTIFY_ON="Claude,Orca,ChatGPT"; NOTIFY_LEAVE=""
     # shellcheck disable=SC1091
     [ -f "$CONF/dock.conf" ] && . "$CONF/dock.conf"
     [ "${DOCK_WORK_PC:-0}" = 1 ] && NOTIFY_ON="$NOTIFY_ON,Slack,WORKS,LINE"
