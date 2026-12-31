@@ -30,8 +30,11 @@ sleep 1
 #   Stats(359) < Tailscale(362, scripts/tailscale.sh) < 화살표(700) < 구분선(707)
 #   365로 두면 27.3에서 화살표가 Stats 오른쪽으로 갔다. 넉넉히 큰 값이라야 Tailscale 왼쪽에 놓인다.
 # 다른 앱 아이콘은 이보다 큰 값이라 구분선 왼쪽에 놓이고, 접으면 숨겨진다.
-defaults write "$D" "NSStatusItem Preferred Position hiddenbar_expandcollapse" -float 700
-defaults write "$D" "NSStatusItem Preferred Position hiddenbar_separate"       -float 707
+# macOS 26 이하는 자리로 숨기므로 365/372를 쓴다. 700이면 그보다 값이 작은 앱 아이콘이 화살표 오른쪽에 남아 안 숨는다.
+ARROW=365; SEP=372
+if [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 27 ]; then ARROW=700; SEP=707; fi
+defaults write "$D" "NSStatusItem Preferred Position hiddenbar_expandcollapse" -float "$ARROW"
+defaults write "$D" "NSStatusItem Preferred Position hiddenbar_separate"       -float "$SEP"
 
 # --- 옵션 ---
 # 로그인 시 시작. 앱이 시작할 때 이 값을 보고 SMAppService로 스스로 등록한다.
