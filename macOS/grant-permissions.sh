@@ -23,10 +23,15 @@ if ! osascript -e 'tell application "System Events" to get UI elements enabled' 
 fi
 
 # switch <목록의 앱 이름> <press|read> → 출력: 0 | 1 | none
+# macOS 27.3부터 손쉬운 사용은 "시스템 및 앱 보호 기능 오버라이드" 화면이고 스위치가 없다. 이름도 ".app" 없이 나온다.
+# 이름 바로 다음 글자가 "전체 Mac 및 모든 앱 제어"이면 허용된 것이므로 1로 본다. 이 화면에서는 새로 켜지 않는다.
 switch() {
   osascript - "$1" "$2" <<'EOF' 2>/dev/null || echo none
 on run argv
   set want to item 1 of argv
+  set bare to want
+  if want ends with ".app" then set bare to text 1 thru -5 of want
+  set prev to ""
   tell application "System Events" to tell process "System Settings"
     set els to entire contents of (group 3 of splitter group 1 of group 1 of front window)
     repeat with i from 1 to count of els
@@ -39,6 +44,15 @@ on run argv
         if (item 2 of argv) is "press" and ((value of e) as string) is "0" then perform action "AXPress" of e
         return (value of e) as string
       end if
+      try
+        if (role of e) is "AXStaticText" then
+          set t to (value of e) as string
+          considering case
+            if prev is bare and t is "전체 Mac 및 모든 앱 제어" then return "1"
+          end considering
+          set prev to t
+        end if
+      end try
     end repeat
   end tell
   return "none"
@@ -63,7 +77,7 @@ grant() {  # grant <설정 화면 ID> <목록의 앱 이름> <표시 이름>
   v=$(switch "$2" read)
   case "$v" in
     1) echo "    ${2%.app} $3: 이미 켜짐"; return 0 ;;
-    none) echo "    ${2%.app} $3: 목록에 없음 → 직접 켤 것"; return 1 ;;
+    none) echo "    ${2%.app} $3: 목록에 없음 → 직접 켤 것 (27.3 이상이면 화면의 + 로 추가, 순서는 SETUP-LOG 24번)"; return 1 ;;
   esac
   echo "    ${2%.app} $3: 스위치를 켠다 → 확인 창이 뜨면 Touch ID 또는 암호 (사람)"
   switch "$2" press >/dev/null
@@ -190,9 +204,10 @@ return "none"
 EOF
 }
 
-# ts_switch <press|read> → 0 | 1 | none
-# 이 화면의 스위치에는 이름이 없다. "Tailscale.app" 글자 다음에 처음 나오는 스위치가 Tailscale 것이다.
-# ⚠️ 바로 아래 줄이 회사 보안 프로그램일 수 있으므로, 다른 앱 이름(.app)이 먼저 나오면 누르지 않는다.
+# ts_switch read → 0 | 1 | none,  ts_switch where → 스위치 가운데 좌표 "x,y"
+# 이 화면의 스위치에는 이름이 없다. "Tailscale" 글자 다음에 처음 나오는 스위치가 Tailscale 것이다.
+# 이름은 맥에 따라 "Tailscale.app" 또는 "Tailscale"로 나온다(27.3.1에서 ".app" 없이 나와 못 찾았다, 2027-01-01).
+# ⚠️ 바로 아래 줄이 회사 보안 프로그램일 수 있으므로, Tailscale로 시작하지 않는 글자가 먼저 나오면 누르지 않는다.
 ts_switch() {
   osascript - "$1" <<'EOF' 2>/dev/null || echo none
 on run argv
@@ -204,13 +219,18 @@ on run argv
       set r to role of e
       if r is "AXStaticText" then
         set v to (value of e) as string
-        if v is "Tailscale.app" then
+        if v is in {"Tailscale.app", "Tailscale"} then
           set found to true
-        else if found and v ends with ".app" then
+        else if found and v does not start with "Tailscale" then
           return "none"
         end if
       else if r is "AXCheckBox" and found then
-        if (item 1 of argv) is "press" and ((value of e) as string) is "0" then perform action "AXPress" of e
+        if (item 1 of argv) is "where" then
+          set frontmost to true
+          set p to position of e
+          set z to size of e
+          return (((item 1 of p) + (item 1 of z) div 2) as string) & "," & (((item 2 of p) + (item 2 of z) div 2) as string)
+        end if
         return (value of e) as string
       end if
     end repeat
@@ -218,6 +238,17 @@ on run argv
   return "none"
 end run
 EOF
+}
+
+# 이 스위치는 접근성 "누르기"(AXPress)를 받지 않는다(27.3.1). 오류도 없이 아무 일도 안 일어난다.
+# 그래서 꺼져 있을 때만 위치를 읽어 실제로 클릭한다. 음수 좌표(외장 모니터)에서는 cliclick이 빗나가므로 누르지 않는다.
+ts_click() {
+  local at
+  [ "$(ts_switch read)" = 0 ] || return 1
+  at=$(ts_switch where)
+  [[ "$at" =~ ^[0-9]+,[0-9]+$ ]] || return 1
+  sleep 0.5
+  cliclick "c:$at" >/dev/null
 }
 
 if [ ! -d /Applications/Tailscale.app ]; then
@@ -239,7 +270,7 @@ else
       echo "    Tailscale 네트워크 확장: 목록에 없음"
     else
       echo "    Tailscale 네트워크 확장: 스위치를 켠다 → 확인 창이 뜨면 Touch ID 또는 암호 (사람)"
-      ts_switch press >/dev/null
+      ts_click || echo "    Tailscale 네트워크 확장: 스위치를 누르지 못했다 → 열린 창에서 직접 켤 것"
       for _ in $(seq 1 "$WAIT"); do ts_ext && break; sleep 1; done
     fi
   fi
