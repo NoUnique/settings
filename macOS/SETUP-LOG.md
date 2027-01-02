@@ -1087,6 +1087,33 @@ GUI 경로는 시스템 설정 > 제어 센터 > 배터리 > 백분율 보기.
 - 화면이 바뀐 직후의 첫 클릭은 자주 무시된다(커서만 올라간 상태). 누른 뒤 스크린샷으로 선택됐는지 확인하고, 아니면 한 번 더 누른다.
 - **Claude가 켤 때**: 사용자가 다른 앱에 글을 쓰고 있으면 창을 앞으로 가져오지 말고 먼저 물어볼 것.
 
+### Orca가 게이트웨이에 재연결을 퍼붓지 않게 (2027-01-02)
+
+**실행: [`scripts/ssh-gateway.sh`](scripts/ssh-gateway.sh)** · 점프 호스트(게이트웨이)를 거쳐 원격 서버를 쓰는 맥만. 설정 파일이 없으면 건너뛴다.
+
+서버 두 대가 같은 게이트웨이를 쓰는데, 연결이 끊기자 Orca가 둘 다 계속 다시 걸었다. 2단계 인증을 승인하는 중에도 다른 요청이 끼어들어 계정이 일시 정지됐다.
+
+- SSH 호스트 재시도는 9번에서 멈추지만, **"원격 서버" 재연결은 30초 안팎마다 끝없이 돈다.** 1.4.329에는 끄는 설정이 없다. 호스트별 "실행할 때 재연결"은 앱을 켤 때만 해당한다.
+- 그래서 Orca가 아니라 SSH 설정에서 막는다.
+  - 서버 접속: 이미 열린 게이트웨이 연결로만 지나간다. 없으면 맥 안에서 바로 실패한다.
+  - 게이트웨이 로그인: **터미널에서 친 것만, 한 번에 하나만.** 앱이 뒤에서 거는 것은 거절한다.
+
+서버 이름은 **공개 레포에 적지 않는다.** 맥마다 `~/.config/nounique-settings/ssh-gateway.conf`에 둔다.
+
+```bash
+GATEWAY="gateway"                       # ~/.ssh/config의 게이트웨이 이름
+GATEWAY_ALIASES="gateway.example.com"   # 같은 게이트웨이의 다른 이름 (없으면 비움)
+GATEWAY_SERVERS="web0? db01"            # 게이트웨이를 거치는 서버
+```
+
+먼저 갖출 것: `~/.ssh/config` 맨 위에 `Include ~/.ssh/config.d/*.conf`, 게이트웨이에 `ControlMaster auto`·`ControlPath`·`ControlPersist yes`.
+
+- 끊겼을 때: 터미널에서 `ssh gateway`로 한 번 로그인한 뒤 Orca에서 Connect. Orca 화면에 재연결 중이라고 떠도 게이트웨이까지는 가지 않는다.
+- 차단을 건너뛰고 로그인: `ssh -o ProxyCommand=none gateway`
+- 함정: ControlPersist가 켜져 있으면 ssh가 ProxyCommand의 stderr를 버린다. 안내 문구는 `/dev/tty`에 써야 보인다.
+- 확인한 것: 가짜 서버로 앱 요청 18개가 모두 막히고, 로그인 중 두 번째 로그인이 막히고, 끊으면 바로 다시 로그인된다.
+- ⚠️ 실제 2단계 인증 로그인과 Orca에서 실제로 끊긴 상황은 아직 확인하지 못했다.
+
 ### VS Code (선택)
 
 **당시 [`Brewfile`](Brewfile)에 선언한 내용**(지금은 cask가 `Brewfile.optional`에 있고, 확장은 필요할 때 직접 설치한다):
